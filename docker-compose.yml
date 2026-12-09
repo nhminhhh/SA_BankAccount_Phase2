@@ -27,24 +27,63 @@ services:
         condition: service_healthy
     restart: "no"
 
-  app:
+  auth-api:
     build: .
     image: sa-bankaccount:local
     init: true
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       PORT: 3000
+      SERVICE_ROLE: auth
       DATABASE_URL: ${DOCKER_DATABASE_URL:?Set DOCKER_DATABASE_URL in .env}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET in .env}
       JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-60m}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-${JWT_ACCESS_SECRET}}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-7d}
       BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-12}
-    ports:
-      - "${APP_PORT:-3000}:3000"
+      SWAGGER_ENABLED: "false"
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+    cpus: "1.5"
     depends_on:
       postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    restart: unless-stopped
+
+  core-api:
+    build: .
+    image: sa-bankaccount:local
+    init: true
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 3000
+      SERVICE_ROLE: core
+      DATABASE_URL: ${DOCKER_DATABASE_URL:?Set DOCKER_DATABASE_URL in .env}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET in .env}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-60m}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-${JWT_ACCESS_SECRET}}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-7d}
+      BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-12}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+    cpus: "2.5"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  gateway:
+    image: nginx:1.27-alpine
+    ports:
+      - "${APP_PORT:-3000}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - auth-api
+      - core-api
     restart: unless-stopped
 
 volumes:

@@ -3,9 +3,11 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsOptional,
   IsString,
   Max,
   Min,
+  MinLength,
   validateSync,
 } from "class-validator";
 
@@ -39,18 +41,53 @@ class EnvironmentVariables {
 
   @IsString()
   @IsNotEmpty()
+  @MinLength(32)
   JWT_ACCESS_SECRET!: string;
 
-  // "hạn dùng ngắn-vừa (ví dụ 60 phút — không cần refresh rotation ở Pha 1)" - BR-AUTH #5 bản rút gọn.
   @IsString()
   @IsNotEmpty()
   JWT_ACCESS_TTL = "60m";
+
+  @IsOptional()
+  @IsString()
+  @MinLength(32)
+  JWT_REFRESH_SECRET?: string;
+
+  @IsString()
+  @IsNotEmpty()
+  JWT_REFRESH_TTL = "7d";
 
   @Type(() => Number)
   @IsInt()
   @Min(4)
   @Max(15)
   BCRYPT_ROUNDS: number = 12;
+
+  @IsOptional()
+  @IsString()
+  CORS_ORIGINS?: string;
+
+  @IsOptional()
+  @IsIn(["true", "false"])
+  SWAGGER_ENABLED?: string;
+
+  @IsIn(["all", "auth", "core"])
+  SERVICE_ROLE: "all" | "auth" | "core" = "all";
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1000)
+  RATE_LIMIT_WINDOW_MS: number = 60_000;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  RATE_LIMIT_MAX: number = 120;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  AUTH_RATE_LIMIT_MAX: number = 20;
 }
 
 export function validateEnv(

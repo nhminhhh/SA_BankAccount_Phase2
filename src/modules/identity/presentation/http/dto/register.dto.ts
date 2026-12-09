@@ -1,5 +1,6 @@
 // src/modules/identity/presentation/http/dto/register.dto.ts
 import { ApiProperty } from "@nestjs/swagger";
+import { Transform } from "class-transformer";
 import {
   IsEmail,
   IsNotEmpty,
@@ -15,12 +16,16 @@ const PASSWORD_REGEX =
 
 export class RegisterDto {
   @ApiProperty({ minLength: 2, maxLength: 100, example: "Nguyen Van A" })
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
   @IsNotEmpty()
   @MinLength(2)
   @MaxLength(100)
   fullName!: string;
 
   @ApiProperty({ format: "email", maxLength: 254, example: "customer@example.com" })
+  @Transform(({ value }) =>
+    typeof value === "string" ? value.trim().toLowerCase() : value,
+  )
   @IsEmail()
   @MaxLength(254)
   email!: string;
