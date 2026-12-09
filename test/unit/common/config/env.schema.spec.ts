@@ -127,4 +127,37 @@ describe('validateEnv', () => {
       expect(() => validateEnv(config)).toThrow('Invalid environment variables');
     });
   });
+
+  describe('Money Movement Concurrency & DB Retry Config', () => {
+    it('dùng giá trị mặc định cho các biến DB lock_timeout, retry và write queue', () => {
+      const result = validateEnv({ ...validConfig });
+      expect(result.DB_LOCK_TIMEOUT_MS).toBe(5000);
+      expect(result.DB_RETRY_MAX_ATTEMPTS).toBe(3);
+      expect(result.DB_RETRY_BASE_DELAY_MS).toBe(50);
+      expect(result.DB_RETRY_MAX_DELAY_MS).toBe(500);
+      expect(result.WRITE_QUEUE_ENABLED).toBe('true');
+      expect(result.WRITE_QUEUE_MAX_DEPTH).toBe(200);
+      expect(result.WRITE_QUEUE_TIMEOUT_MS).toBe(15000);
+    });
+
+    it('giữ nguyên WRITE_QUEUE_ENABLED="false" thay vì ép kiểu truthy và từ chối "yes"', () => {
+      const disabled = validateEnv({ ...validConfig, WRITE_QUEUE_ENABLED: 'false' });
+      expect(disabled.WRITE_QUEUE_ENABLED).toBe('false');
+
+      expect(() =>
+        validateEnv({ ...validConfig, WRITE_QUEUE_ENABLED: 'yes' }),
+      ).toThrow('Invalid environment variables');
+    });
+
+    it.each([
+      { DB_LOCK_TIMEOUT_MS: '-1' },
+      { DB_LOCK_TIMEOUT_MS: '60001' },
+      { DB_RETRY_MAX_ATTEMPTS: '0' },
+      { DB_RETRY_MAX_ATTEMPTS: '11' },
+    ])('throw khi %p vượt ngưỡng hợp lệ', (override) => {
+      expect(() => validateEnv({ ...validConfig, ...override })).toThrow(
+        'Invalid environment variables',
+      );
+    });
+  });
 });

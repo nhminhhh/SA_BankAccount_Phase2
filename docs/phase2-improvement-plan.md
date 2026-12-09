@@ -78,15 +78,15 @@ Từ kết quả đo tải 27 lượt chính thức (76.960 requests, 0% lỗi) 
 
 ### 2. Hướng — Nhánh `huong` *(Money Movement, Reliability & Data Integrity)*
 - **Kiến trúc chính:**
-  - [ ] Triển khai **Queue-Based Load Leveling / Single-Writer Partitioned Queue** (BullMQ / Redis Streams shard theo `accountId`) cho luồng ghi Hot Account **hoặc** **PgBouncer** + `SET LOCAL lock_timeout` + **Retry có chọn lọc** (chỉ retry transient DB errors với backoff, không retry lỗi nghiệp vụ).
-  - [ ] Thêm `requestHash` (SHA-256) vào bảng `transfers` để chặn `Idempotency-Key` sai payload (`409 IDEMPOTENCY_KEY_CONFLICT`).
-  - [ ] Hỗ trợ `Idempotency-Key` cho Nạp/Rút (`POST /accounts/:id/transactions`).
+  - [x] Triển khai **Queue-Based Load Leveling / Single-Writer Partitioned Queue** (BullMQ / Redis Streams shard theo `accountId`) cho luồng ghi Hot Account **hoặc** **PgBouncer** + `SET LOCAL lock_timeout` + **Retry có chọn lọc** (chỉ retry transient DB errors với backoff, không retry lỗi nghiệp vụ).
+  - [x] Thêm `requestHash` (SHA-256) vào bảng `transfers` để chặn `Idempotency-Key` sai payload (`409 IDEMPOTENCY_KEY_CONFLICT`).
+  - [x] Hỗ trợ `Idempotency-Key` cho Nạp/Rút (`POST /accounts/:id/transactions`).
 - **Sửa lỗi nhỏ & chất lượng code:**
-  - [ ] Tách `AccountClosedError` (`409`) cho tài khoản đích đã đóng trong `TransferMoneyUseCase`.
-  - [ ] Thay toàn bộ `as unknown as` trong `PrismaUnitOfWork` bằng mapper tường minh (`.toString()` cho `Decimal`).
-  - [ ] Gom `MAX_VND` vào `Money` Value Object; sửa typo comment; xóa dead code ở `prisma.service.ts`.
-  - [ ] Chuẩn hóa `ParseUUIDPipe` và `BadRequestException` về `ValidationError` (`VALIDATION_ERROR`).
-  - [ ] Validate `destinationAccountNumber` (`@MaxLength(20)`, `@Matches`), sửa `CloseAccountUseCase` không ném `new Error` thô, tránh sinh số tài khoản `"000000000000"`.
+  - [x] Tách `AccountClosedError` (`409`) cho tài khoản đích đã đóng trong `TransferMoneyUseCase`.
+  - [x] Thay toàn bộ `as unknown as` trong `PrismaUnitOfWork` bằng mapper tường minh (`.toString()` cho `Decimal`).
+  - [x] Gom `MAX_VND` vào `Money` Value Object; sửa typo comment; xóa dead code ở `prisma.service.ts`.
+  - [x] Chuẩn hóa `ParseUUIDPipe` và `BadRequestException` về `ValidationError` (`VALIDATION_ERROR`).
+  - [x] Validate `destinationAccountNumber` (`@MaxLength(20)`, `@Matches`), sửa `CloseAccountUseCase` không ném `new Error` thô, tránh sinh số tài khoản `"000000000000"`.
 
 ### 3. An — Nhánh `an` *(Read Performance, Observability, CI/CD & Kaggle Benchmark)*
 - **Kiến trúc chính:**

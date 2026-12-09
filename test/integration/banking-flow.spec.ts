@@ -191,28 +191,30 @@ describe('Full Banking Flow Integration Test (All Use Cases UC-01 to UC-08)', ()
     // -------------------------------------------------------------------------
     // 4. UC-05: Alice nạp thêm 400k tiền mặt vào tài khoản
     // -------------------------------------------------------------------------
-    const depositTx = await depositUseCase.execute({
+    const depositResult = await depositUseCase.execute({
       accountId: aliceAccount.id,
       userId: aliceUser.id,
       amount: '400000',
       description: 'Cash deposit at ATM',
     });
-    expect(depositTx.balanceAfter).toBe('500000');
-    expect(depositTx.transactionType).toBe('CREDIT');
-    expect(depositTx.referenceType).toBe('CASH_DEPOSIT');
+    expect(depositResult.isReplay).toBe(false);
+    expect(depositResult.transaction.balanceAfter).toBe('500000');
+    expect(depositResult.transaction.transactionType).toBe('CREDIT');
+    expect(depositResult.transaction.referenceType).toBe('CASH_DEPOSIT');
 
     // -------------------------------------------------------------------------
     // 5. UC-06: Alice rút 100k tiền mặt
     // -------------------------------------------------------------------------
-    const withdrawTx = await withdrawUseCase.execute({
+    const withdrawResult = await withdrawUseCase.execute({
       accountId: aliceAccount.id,
       userId: aliceUser.id,
       amount: '100000',
       description: 'ATM withdrawal',
     });
-    expect(withdrawTx.balanceAfter).toBe('400000');
-    expect(withdrawTx.transactionType).toBe('DEBIT');
-    expect(withdrawTx.referenceType).toBe('CASH_WITHDRAWAL');
+    expect(withdrawResult.isReplay).toBe(false);
+    expect(withdrawResult.transaction.balanceAfter).toBe('400000');
+    expect(withdrawResult.transaction.transactionType).toBe('DEBIT');
+    expect(withdrawResult.transaction.referenceType).toBe('CASH_WITHDRAWAL');
 
     // -------------------------------------------------------------------------
     // 6. UC-08: Alice chuyển 250k sang tài khoản của Bob
@@ -265,7 +267,7 @@ describe('Full Banking Flow Integration Test (All Use Cases UC-01 to UC-08)', ()
       amount: '150000',
       description: 'Withdraw remaining balance before closing',
     });
-    expect(finalWithdraw.balanceAfter).toBe('0');
+    expect(finalWithdraw.transaction.balanceAfter).toBe('0');
 
     // -------------------------------------------------------------------------
     // 10. UC-04: Alice đóng tài khoản thành công khi số dư = 0đ

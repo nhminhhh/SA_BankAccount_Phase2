@@ -47,12 +47,6 @@ export class PrismaService
     }
   }
 
-  //   async onModuleDestroy(): Promise<void> {
-  //     await this.$disconnect();
-  //     this.logger.log("Database connection closed", PrismaService.name);
-  //   }
-  // }
-
   async onModuleDestroy(): Promise<void> {
     try {
       await this.$disconnect();

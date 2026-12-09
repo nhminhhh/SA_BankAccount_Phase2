@@ -13,8 +13,6 @@ export interface OpenAccountCommand {
   initialDeposit: string;
 }
 
-const MAX_VND = 999_999_999_999_999_999n;
-
 export class OpenAccountUseCase {
   constructor(private readonly accounts: AccountRepositoryPort) {}
 
@@ -63,7 +61,7 @@ export class OpenAccountUseCase {
       ]);
     }
 
-    if (BigInt(initialDeposit.toDecimalString()) > MAX_VND) {
+    if (initialDeposit.exceedsMax()) {
       throw new ValidationError([
         {
           field: 'initialDeposit',

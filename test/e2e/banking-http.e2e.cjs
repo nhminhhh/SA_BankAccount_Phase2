@@ -152,8 +152,17 @@ test('full lifecycle over HTTP: money, history, close, and replay after close', 
   const transfer = { sourceAccountId: a.id, destinationAccountNumber: b.accountNumber, amount: '250000' };
   const headers = { 'Idempotency-Key': randomUUID() };
   const original = await http('/transfers', { method: 'POST', token: alice.token, body: transfer, headers, status: 201 });
+  assert.equal(original.data.requestHash, undefined);
   const replay = await http('/transfers', { method: 'POST', token: alice.token, body: transfer, headers });
   assert.deepEqual(replay.data, original.data);
+  await http('/transfers', {
+    method: 'POST',
+    token: alice.token,
+    body: { ...transfer, amount: '250001' },
+    headers,
+    status: 409,
+    code: 'IDEMPOTENCY_KEY_CONFLICT',
+  });
   assert.equal((await http(`/accounts/${a.id}`, { token: alice.token })).data.currentBalance, '150000');
   assert.equal((await http(`/accounts/${b.id}`, { token: bob.token })).data.currentBalance, '250000');
   const history = await http(`/accounts/${a.id}/transactions?page=1&limit=10`, { token: alice.token });
@@ -199,6 +208,22 @@ test('DTO validation rejects invalid UUIDs, pagination, body types and extra fie
   await http('/accounts', { method: 'POST', token: alice.token, status: 400, code: 'VALIDATION_ERROR',
     body: { accountName: 'Invalid', accountType: 'UNKNOWN', initialDeposit: 123, userId: bob.id } });
   const a = await open(alice);
+  await http('/accounts/not-a-uuid/transactions', { token: alice.token, status: 400, code: 'VALIDATION_ERROR' });
+  await http('/accounts/not-a-uuid/transactions', {
+    method: 'POST',
+    token: alice.token,
+    body: { type: 'CREDIT', amount: '100' },
+    status: 400,
+    code: 'VALIDATION_ERROR',
+  });
+  await http(`/accounts/${a.id}/transactions`, {
+    method: 'POST',
+    token: alice.token,
+    body: { type: 'CREDIT', amount: '100' },
+    headers: { 'Idempotency-Key': 'short' },
+    status: 400,
+    code: 'VALIDATION_ERROR',
+  });
   await http(`/accounts/${a.id}/transactions?from=invalid`, { token: alice.token, status: 400, code: 'VALIDATION_ERROR' });
   for (const amount of ['-1', '0', '1.5', 100]) {
     await http(`/accounts/${a.id}/transactions`, { method: 'POST', token: alice.token,
@@ -223,11 +248,43 @@ test('transfer header validation, insufficient funds and closed destination do n
   const b = await open(bob);
   const body = { sourceAccountId: a.id, destinationAccountNumber: b.accountNumber, amount: '101' };
   for (const key of [undefined, 'short', 'x'.repeat(129)]) {
-    await http('/transfers', { method: 'POST', token: alice.token, body, headers: key ? { 'Idempotency-Key': key } : {}, status: 400, code: 'HTTP_ERROR' });
+    await http('/transfers', { method: 'POST', token: alice.token, body, headers: key ? { 'Idempotency-Key': key } : {}, status: 400, code: 'VALIDATION_ERROR' });
   }
   await http('/transfers', { method: 'POST', token: alice.token, body, headers: { 'Idempotency-Key': randomUUID() }, status: 409, code: 'INSUFFICIENT_FUNDS' });
   await http(`/accounts/${b.id}`, { method: 'DELETE', token: bob.token, status: 204 });
-  await http('/transfers', { method: 'POST', token: alice.token, body: { ...body, amount: '1' }, headers: { 'Idempotency-Key': randomUUID() }, status: 404, code: 'ACCOUNT_NOT_FOUND' });
+  await http('/transfers', { method: 'POST', token: alice.token, body: { ...body, amount: '1' }, headers: { 'Idempotency-Key': randomUUID() }, status: 409, code: 'ACCOUNT_NOT_ACTIVE' });
   assert.equal((await http(`/accounts/${a.id}`, { token: alice.token })).data.currentBalance, '100');
   assert.equal((await http(`/accounts/${a.id}/transactions`, { token: alice.token })).pagination.total, 1);
+});
+
+test('optional Idempotency-Key on transactions supports replay and conflict detection', async () => {
+  const a = await open(alice, '100000');
+  const txKey = randomUUID();
+  const idempotentTx = await http(`/accounts/${a.id}/transactions`, {
+    method: 'POST',
+    token: alice.token,
+    body: { type: 'CREDIT', amount: '50000', description: 'Idempotent deposit' },
+    headers: { 'Idempotency-Key': txKey },
+    status: 201,
+  });
+  assert.equal(idempotentTx.data.requestHash, undefined);
+  assert.equal(idempotentTx.data.balanceAfter, '150000');
+  const idempotentTxReplay = await http(`/accounts/${a.id}/transactions`, {
+    method: 'POST',
+    token: alice.token,
+    body: { type: 'CREDIT', amount: '50000', description: 'Idempotent deposit' },
+    headers: { 'Idempotency-Key': txKey },
+    status: 200,
+  });
+  assert.deepEqual(idempotentTxReplay.data, idempotentTx.data);
+  await http(`/accounts/${a.id}/transactions`, {
+    method: 'POST',
+    token: alice.token,
+    body: { type: 'CREDIT', amount: '50001', description: 'Idempotent deposit' },
+    headers: { 'Idempotency-Key': txKey },
+    status: 409,
+    code: 'IDEMPOTENCY_KEY_CONFLICT',
+  });
+  assert.equal((await http(`/accounts/${a.id}`, { token: alice.token })).data.currentBalance, '150000');
+  assert.equal((await http(`/accounts/${a.id}/transactions`, { token: alice.token })).pagination.total, 2);
 });

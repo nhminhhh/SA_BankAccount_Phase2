@@ -103,4 +103,51 @@ describe('CloseAccountUseCase', () => {
       httpStatus: 409,
     });
   });
+
+  test('retry thành công nếu lần đóng đầu gặp xung đột thoáng qua và lần sau đóng được', async () => {
+    const repo = fakeAccountRepository();
+    const account = makeAccount();
+
+    repo.findById.mockResolvedValue(account);
+    repo.closeIfZeroBalance
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+
+    await expect(
+      new CloseAccountUseCase(repo).execute('user-A', account.id),
+    ).resolves.toBeUndefined();
+
+    expect(repo.closeIfZeroBalance).toHaveBeenCalledTimes(2);
+  });
+
+  test('nếu request khác đóng account song song khi đang retry thì trả thành công (204)', async () => {
+    const repo = fakeAccountRepository();
+    const account = makeAccount();
+    const closedAccount = makeAccount({ status: 'CLOSED', closedAt: new Date() });
+
+    repo.findById
+      .mockResolvedValueOnce(account)
+      .mockResolvedValueOnce(closedAccount);
+    repo.closeIfZeroBalance.mockResolvedValue(false);
+
+    await expect(
+      new CloseAccountUseCase(repo).execute('user-A', account.id),
+    ).resolves.toBeUndefined();
+  });
+
+  test('ném AccountCloseConflictError (409) thay vì Error thô khi hết lượt retry', async () => {
+    const repo = fakeAccountRepository();
+    const account = makeAccount();
+
+    repo.findById.mockResolvedValue(account);
+    repo.closeIfZeroBalance.mockResolvedValue(false);
+
+    await expect(
+      new CloseAccountUseCase(repo, 2).execute('user-A', account.id),
+    ).rejects.toMatchObject({
+      errorCode: 'ACCOUNT_CLOSE_CONFLICT',
+      httpStatus: 409,
+    });
+    expect(repo.closeIfZeroBalance).toHaveBeenCalledTimes(2);
+  });
 });

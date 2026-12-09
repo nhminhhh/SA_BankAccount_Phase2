@@ -114,7 +114,7 @@ export class AccountsController {
   @ApiResponse(successResponse(204, 'Đóng tài khoản thành công'))
   @ApiResponse(errorResponse(401, 'UNAUTHORIZED: Thiếu hoặc không chấp nhận access token'))
   @ApiResponse(errorResponse(404, 'ACCOUNT_NOT_FOUND: Không tồn tại hoặc không sở hữu'))
-  @ApiResponse(errorResponse(409, 'ACCOUNT_HAS_BALANCE: Tài khoản vẫn còn số dư'))
+  @ApiResponse(errorResponse(409, 'ACCOUNT_HAS_BALANCE hoặc ACCOUNT_CLOSE_CONFLICT'))
   @Delete(':accountId')
   @HttpCode(HttpStatus.NO_CONTENT)
   async close(

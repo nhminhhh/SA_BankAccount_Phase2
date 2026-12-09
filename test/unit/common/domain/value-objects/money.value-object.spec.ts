@@ -122,6 +122,17 @@ describe('Money', () => {
     });
   });
 
+  describe('MAX_VND & exceedsMax()', () => {
+    it('định nghĩa MAX_VND bằng 999_999_999_999_999_999n', () => {
+      expect(Money.MAX_VND).toBe(999_999_999_999_999_999n);
+    });
+
+    it('trả về false khi bằng MAX_VND và true khi vượt quá MAX_VND', () => {
+      expect(Money.fromString('999999999999999999').exceedsMax()).toBe(false);
+      expect(Money.fromString('1000000000000000000').exceedsMax()).toBe(true);
+    });
+  });
+
   describe('toDecimalString()', () => {
     it('convert sang string để ghi xuống DB', () => {
       expect(Money.fromString('123456').toDecimalString()).toBe('123456');

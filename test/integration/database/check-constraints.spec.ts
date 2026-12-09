@@ -126,4 +126,38 @@ describe('database CHECK constraints (direct SQL bypassing application validatio
       constraint: 'financial_transactions_amount_positive_check',
     });
   });
+
+  it('accepts valid SHA-256 request_hash and paired transaction idempotency fields', async () => {
+    const validHash = 'a'.repeat(64);
+
+    await client.query(
+      'UPDATE transfers SET request_hash = $1 WHERE id = $2',
+      [validHash, 'transfer'],
+    );
+    await client.query(
+      'UPDATE financial_transactions SET idempotency_key = $1, request_hash = $2 WHERE id = $3',
+      ['tx-key-0000000001', validHash, 'transaction'],
+    );
+  });
+
+  it.each([
+    [
+      'transfers_request_hash_format_check',
+      "UPDATE transfers SET request_hash = 'not-sha256' WHERE id = 'transfer'",
+    ],
+    [
+      'financial_transactions_idempotency_pair_check',
+      "UPDATE financial_transactions SET idempotency_key = 'only-key-no-hash', request_hash = NULL WHERE id = 'transaction'",
+    ],
+    [
+      'financial_transactions_idempotency_pair_check',
+      `UPDATE financial_transactions SET idempotency_key = NULL, request_hash = '${'a'.repeat(64)}' WHERE id = 'transaction'`,
+    ],
+    [
+      'financial_transactions_request_hash_format_check',
+      "UPDATE financial_transactions SET idempotency_key = 'tx-key-0000000001', request_hash = 'INVALID_UPPER' WHERE id = 'transaction'",
+    ],
+  ])('rejects idempotency constraint %s: %s', async (constraint, sql) => {
+    await expect(client.query(sql)).rejects.toMatchObject({ code: '23514', constraint });
+  });
 });

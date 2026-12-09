@@ -1,20 +1,35 @@
 import { successResponse, errorResponse } from '@src/common/http/swagger/response.schemas';
 import { transferResponseSchema } from './dto/money-movement-response.schema';
-import { 
-  Body, 
-  Controller, 
-  Post, 
-  Headers, 
-  Res, 
-  HttpStatus, 
-  BadRequestException 
+import {
+  Body,
+  Controller,
+  Post,
+  Headers,
+  Res,
+  HttpStatus,
 } from '@nestjs/common';
 import { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags, ApiHeader } from '@nestjs/swagger';
 import { CurrentUser } from '../../../../common/security/decorators';
 import { AccessTokenPayload } from '../../../../common/security/ports';
+import { TransferRecord } from '../../application/ports/unit-of-work.port';
 import { TransferMoneyDto } from './dto/transfer-money.dto';
 import { TransferMoneyUseCase } from '../../application/use-cases/transfer-money.use-case';
+import { parseIdempotencyKeyHeader } from './idempotency-key.util';
+
+function toTransferResponse(record: TransferRecord) {
+  return {
+    id: record.id,
+    sourceAccountId: record.sourceAccountId,
+    destinationAccountId: record.destinationAccountId,
+    initiatedByUserId: record.initiatedByUserId,
+    amount: record.amount,
+    description: record.description,
+    idempotencyKey: record.idempotencyKey,
+    status: record.status,
+    createdAt: record.createdAt,
+  };
+}
 
 @ApiTags('Money Movement')
 @ApiBearerAuth('access-token')
@@ -36,9 +51,10 @@ export class TransfersController {
   })
   @ApiResponse(successResponse(201, 'Transfer successfully created', transferResponseSchema))
   @ApiResponse(successResponse(200, 'Replay of existing transfer with identical Idempotency-Key', transferResponseSchema))
-  @ApiResponse(errorResponse(400, 'VALIDATION_ERROR, SAME_ACCOUNT_TRANSFER hoặc HTTP_ERROR khi thiếu Idempotency-Key'))
+  @ApiResponse(errorResponse(400, 'VALIDATION_ERROR hoặc SAME_ACCOUNT_TRANSFER'))
   @ApiResponse(errorResponse(404, 'ACCOUNT_NOT_FOUND: Source or destination account not found'))
-  @ApiResponse(errorResponse(409, 'INSUFFICIENT_FUNDS hoặc ACCOUNT_NOT_ACTIVE'))
+  @ApiResponse(errorResponse(409, 'INSUFFICIENT_FUNDS, ACCOUNT_NOT_ACTIVE hoặc IDEMPOTENCY_KEY_CONFLICT'))
+  @ApiResponse(errorResponse(503, 'SERVICE_UNAVAILABLE: tài khoản tạm thời bận do tranh chấp khóa hoặc hàng đợi đầy'))
   @Post()
   async transfer(
     @Body() dto: TransferMoneyDto,
@@ -46,9 +62,7 @@ export class TransfersController {
     @Headers('idempotency-key') idempotencyKey: string | undefined,
     @Res({ passthrough: true }) res: Response,
   ) {
-    if (!idempotencyKey || idempotencyKey.trim().length < 16 || idempotencyKey.trim().length > 128) {
-      throw new BadRequestException('Idempotency-Key header must be between 16 and 128 characters');
-    }
+    const normalizedKey = parseIdempotencyKeyHeader(idempotencyKey, { required: true });
 
     const result = await this.transferMoneyUseCase.execute({
       sourceAccountId: dto.sourceAccountId,
@@ -56,7 +70,7 @@ export class TransfersController {
       amount: dto.amount,
       description: dto.description,
       initiatedByUserId: user.sub,
-      idempotencyKey: idempotencyKey.trim(),
+      idempotencyKey: normalizedKey,
     });
 
     if (result.isReplay) {
@@ -65,6 +79,6 @@ export class TransfersController {
       res.status(HttpStatus.CREATED);
     }
 
-    return result.transfer;
+    return toTransferResponse(result.transfer);
   }
 }

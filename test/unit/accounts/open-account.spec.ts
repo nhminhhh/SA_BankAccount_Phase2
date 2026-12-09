@@ -61,4 +61,22 @@ describe('OpenAccountUseCase', () => {
       }),
     );
   });
+
+  test('từ chối initialDeposit vượt quá Money.MAX_VND', async () => {
+    const repo = fakeAccountRepository();
+
+    await expect(
+      new OpenAccountUseCase(repo).execute('user-A', {
+        accountName: 'Tài khoản chính',
+        accountType: 'PAYMENT',
+        initialDeposit: '1000000000000000000',
+      }),
+    ).rejects.toMatchObject({
+      errorCode: 'VALIDATION_ERROR',
+      httpStatus: 400,
+      details: [{ field: 'initialDeposit', reason: 'amount_out_of_range' }],
+    });
+
+    expect(repo.createWithOpeningDeposit).not.toHaveBeenCalled();
+  });
 });

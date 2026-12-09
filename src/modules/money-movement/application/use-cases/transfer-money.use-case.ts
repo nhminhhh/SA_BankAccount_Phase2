@@ -1,27 +1,27 @@
 import { Money } from '../../../../common/domain/value-objects/money.value-object';
 import { ValidationError } from '../../../../common/domain/errors/common.errors';
-import { 
-  UnitOfWorkPort, 
+import { computeTransferRequestHash } from '../idempotency-hash.util';
+import {
+  UnitOfWorkPort,
   MoneyMovementTransactionContext,
-  TransferExecutionResult 
+  TransferExecutionResult,
 } from '../ports/unit-of-work.port';
-import { 
-  AccountNotFoundError, 
-  AccountClosedError, 
-  InsufficientFundsError, 
-  SameSourceDestinationError 
+import {
+  AccountNotFoundError,
+  AccountClosedError,
+  IdempotencyKeyConflictError,
+  InsufficientFundsError,
+  SameSourceDestinationError,
 } from '../../domain/errors';
 
 export interface TransferMoneyCommand {
   sourceAccountId: string;
   destinationAccountNumber: string;
-  initiatedByUserId: string; 
+  initiatedByUserId: string;
   amount: string;
-  idempotencyKey: string;   
+  idempotencyKey: string;
   description?: string;
 }
-
-const MAX_VND = 999_999_999_999_999_999n;
 
 export class TransferMoneyUseCase {
   constructor(
@@ -29,17 +29,46 @@ export class TransferMoneyUseCase {
   ) {}
 
   async execute(command: TransferMoneyCommand): Promise<TransferExecutionResult> {
+    const requestHash = computeTransferRequestHash({
+      sourceAccountId: command.sourceAccountId,
+      destinationAccountNumber: command.destinationAccountNumber,
+      amount: command.amount,
+      description: command.description ?? null,
+    });
+
+    const destAccountId = this.unitOfWork.findAccountIdByNumber
+      ? await this.unitOfWork.findAccountIdByNumber(command.destinationAccountNumber)
+      : null;
+    const partitionKeys = destAccountId
+      ? [command.sourceAccountId, destAccountId]
+      : [command.sourceAccountId];
+
     return this.unitOfWork.execute(async (ctx: MoneyMovementTransactionContext) => {
       const destSnapshot = await ctx.accounts.findByAccountNumber(command.destinationAccountNumber);
-      if (!destSnapshot) {
-        throw new AccountNotFoundError('Destination account not found');
-      }
 
-      if (destSnapshot.id === command.sourceAccountId) {
+      if (!destSnapshot || destSnapshot.id === command.sourceAccountId) {
+        const sourceAccount = await ctx.accounts.lockForUpdate(command.sourceAccountId);
+        if (!sourceAccount || sourceAccount.userId !== command.initiatedByUserId) {
+          throw new AccountNotFoundError('Source account not found');
+        }
+
+        const existingTransfer = await ctx.transfers.findBySourceAndIdempotencyKey(
+          command.sourceAccountId,
+          command.idempotencyKey,
+        );
+
+        if (existingTransfer) {
+          throw new IdempotencyKeyConflictError();
+        }
+
+        if (!destSnapshot) {
+          throw new AccountNotFoundError('Destination account not found');
+        }
+
         throw new SameSourceDestinationError();
       }
 
-      const [firstId, secondId] = 
+      const [firstId, secondId] =
         command.sourceAccountId < destSnapshot.id
           ? [command.sourceAccountId, destSnapshot.id]
           : [destSnapshot.id, command.sourceAccountId];
@@ -51,8 +80,9 @@ export class TransferMoneyUseCase {
       const destAccount = firstId === command.sourceAccountId ? secondAccount : firstAccount;
 
       if (!sourceAccount || sourceAccount.userId !== command.initiatedByUserId) {
-        throw new AccountNotFoundError('Source account not found'); 
+        throw new AccountNotFoundError('Source account not found');
       }
+
       // Authorize ownership before returning a previous result. Account state
       // only gates new transfers, not replay of an already completed transfer.
       const existingTransfer = await ctx.transfers.findBySourceAndIdempotencyKey(
@@ -61,6 +91,18 @@ export class TransferMoneyUseCase {
       );
 
       if (existingTransfer) {
+        const matchesPayload = existingTransfer.requestHash !== null
+          ? existingTransfer.requestHash === requestHash
+          : (
+              existingTransfer.destinationAccountId === destSnapshot.id &&
+              existingTransfer.amount === command.amount &&
+              (existingTransfer.description ?? null) === (command.description ?? null)
+            );
+
+        if (!matchesPayload) {
+          throw new IdempotencyKeyConflictError();
+        }
+
         return { transfer: existingTransfer, isReplay: true };
       }
 
@@ -68,8 +110,12 @@ export class TransferMoneyUseCase {
         throw new AccountClosedError('Source account is closed');
       }
 
-      if (!destAccount || destAccount.status === 'CLOSED') {
+      if (!destAccount) {
         throw new AccountNotFoundError('Destination account not found');
+      }
+
+      if (destAccount.status === 'CLOSED') {
+        throw new AccountClosedError('Destination account is closed');
       }
 
       const sourceBalance = Money.fromString(sourceAccount.currentBalance);
@@ -77,12 +123,12 @@ export class TransferMoneyUseCase {
       const transferAmount = Money.fromString(command.amount, { allowZero: false });
 
       if (!sourceBalance.isGreaterThanOrEqual(transferAmount)) {
-        throw new InsufficientFundsError(); 
+        throw new InsufficientFundsError();
       }
 
       const newSourceBalance = sourceBalance.subtract(transferAmount).toDecimalString();
       const newDestBalanceMoney = destBalance.add(transferAmount);
-      if (BigInt(newDestBalanceMoney.toDecimalString()) > MAX_VND) {
+      if (newDestBalanceMoney.exceedsMax()) {
         throw new ValidationError([
           { field: 'amount', reason: 'amount_out_of_range' },
         ]);
@@ -98,6 +144,7 @@ export class TransferMoneyUseCase {
         initiatedByUserId: command.initiatedByUserId,
         amount: command.amount,
         idempotencyKey: command.idempotencyKey,
+        requestHash,
         description: command.description ?? null,
       });
 
@@ -109,6 +156,8 @@ export class TransferMoneyUseCase {
         amount: command.amount,
         balanceAfter: newSourceBalance,
         description: command.description ?? null,
+        idempotencyKey: null,
+        requestHash: null,
       });
 
       await ctx.transactions.create({
@@ -119,9 +168,11 @@ export class TransferMoneyUseCase {
         amount: command.amount,
         balanceAfter: newDestBalance,
         description: command.description ?? null,
+        idempotencyKey: null,
+        requestHash: null,
       });
 
       return { transfer: transferRecord, isReplay: false };
-    });
+    }, { partitionKeys });
   }
 }

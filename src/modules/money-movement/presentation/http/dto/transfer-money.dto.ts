@@ -7,9 +7,16 @@ export class TransferMoneyDto {
   @IsNotEmpty()
   sourceAccountId!: string;
 
-  @ApiProperty({ example: '100000012345', description: 'Destination bank account number' })
+  @ApiProperty({
+    example: '100000012345',
+    maxLength: 20,
+    pattern: '^[0-9]{1,20}$',
+    description: 'Destination bank account number (1 to 20 digits)',
+  })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(20, { message: 'Destination account number must not exceed 20 characters' })
+  @Matches(/^[0-9]{1,20}$/, { message: 'Destination account number must contain only digits' })
   destinationAccountNumber!: string;
 
   @ApiProperty({ type: String, pattern: '^[1-9]\\d*$', example: '100000', description: 'Transfer amount (positive numeric integer string)' })

@@ -21,8 +21,8 @@ import type {
 
 const MAX_NUMBER_ATTEMPTS = 5;
 
-function generateAccountNumber(): string {
-  return randomInt(0, 1_000_000_000_000)
+export function generateAccountNumber(): string {
+  return randomInt(1, 1_000_000_000_000)
     .toString()
     .padStart(12, '0');
 }
