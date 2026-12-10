@@ -19,7 +19,7 @@ export class RefreshTokenUseCase {
 
   async execute(command: RefreshTokenCommand) {
     if (!this.tokenService.verifyRefreshToken || !this.tokenService.signRefreshToken) {
-      throw new UnauthorizedError("INVALID_REFRESH_TOKEN");
+      throw new UnauthorizedError("INVALID_TOKEN");
     }
 
     const payload = await this.tokenService.verifyRefreshToken(
@@ -29,18 +29,18 @@ export class RefreshTokenUseCase {
     const existing = await this.refreshTokenRepository.findByTokenHash(tokenHash);
 
     if (!existing) {
-      throw new UnauthorizedError("INVALID_REFRESH_TOKEN");
+      throw new UnauthorizedError("INVALID_TOKEN");
     }
 
     const now = new Date();
     if (existing.revokedAt !== null) {
       // Reuse detection: revoke all active sessions for this user immediately.
       await this.refreshTokenRepository.revokeAllForUser(existing.userId, now);
-      throw new UnauthorizedError("REFRESH_TOKEN_REUSED");
+      throw new UnauthorizedError("INVALID_TOKEN");
     }
 
     if (existing.expiresAt <= now) {
-      throw new UnauthorizedError("INVALID_REFRESH_TOKEN");
+      throw new UnauthorizedError("EXPIRED_TOKEN");
     }
 
     await this.refreshTokenRepository.revokeById(existing.id, now);

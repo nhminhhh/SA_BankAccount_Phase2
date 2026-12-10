@@ -71,11 +71,11 @@ export class JwtTokenService implements TokenServicePort {
         exp?: number;
       };
       if (payload.type !== "refresh" || !payload.jti) {
-        throw new UnauthorizedError("INVALID_REFRESH_TOKEN");
+        throw new UnauthorizedError("INVALID_TOKEN");
       }
       return { sub: payload.sub, jti: payload.jti, exp: payload.exp };
     } catch {
-      throw new UnauthorizedError("INVALID_REFRESH_TOKEN");
+      throw new UnauthorizedError("INVALID_TOKEN");
     }
   }
 }
