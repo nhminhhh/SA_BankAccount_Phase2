@@ -23,7 +23,7 @@ export class JwtTokenService implements TokenServicePort {
 
   async signAccessToken(userId: string): Promise<string> {
     return jwt.sign(
-      { sub: userId, type: "access" },
+      { sub: userId },
       this.config.accessSecret as string,
       {
         expiresIn: this.config.accessTtl,

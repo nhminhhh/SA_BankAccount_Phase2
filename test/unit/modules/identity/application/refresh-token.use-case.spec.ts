@@ -7,7 +7,9 @@ import { hashRefreshToken } from '@src/modules/identity/application/utils/refres
 describe('RefreshTokenUseCase', () => {
   let useCase: RefreshTokenUseCase;
   let mockRepo: jest.Mocked<RefreshTokenRepositoryPort>;
-  let mockTokens: jest.Mocked<TokenServicePort>;
+  let verifyRefreshMock: jest.Mock;
+  let signRefreshMock: jest.Mock;
+  let signAccessMock: jest.Mock;
 
   beforeEach(() => {
     mockRepo = {
@@ -16,18 +18,22 @@ describe('RefreshTokenUseCase', () => {
       revokeById: jest.fn(),
       revokeAllForUser: jest.fn(),
     };
-    mockTokens = {
-      signAccessToken: jest.fn(),
+    verifyRefreshMock = jest.fn();
+    signRefreshMock = jest.fn();
+    signAccessMock = jest.fn();
+
+    const mockTokens: TokenServicePort = {
+      signAccessToken: signAccessMock,
       verifyAccessToken: jest.fn(),
-      signRefreshToken: jest.fn(),
-      verifyRefreshToken: jest.fn(),
+      signRefreshToken: signRefreshMock,
+      verifyRefreshToken: verifyRefreshMock,
     };
     useCase = new RefreshTokenUseCase(mockRepo, mockTokens);
   });
 
   it('rotate refresh token và cấp cặp token mới khi hợp lệ', async () => {
     const raw = 'valid.refresh.token';
-    mockTokens.verifyRefreshToken!.mockResolvedValue({ sub: 'user-1', jti: 'jti-1' });
+    verifyRefreshMock.mockResolvedValue({ sub: 'user-1', jti: 'jti-1' });
     mockRepo.findByTokenHash.mockResolvedValue({
       id: 'rt-1',
       userId: 'user-1',
@@ -36,8 +42,8 @@ describe('RefreshTokenUseCase', () => {
       revokedAt: null,
       createdAt: new Date(),
     });
-    mockTokens.signAccessToken.mockResolvedValue('new.access.token');
-    mockTokens.signRefreshToken!.mockResolvedValue('new.refresh.token');
+    signAccessMock.mockResolvedValue('new.access.token');
+    signRefreshMock.mockResolvedValue('new.refresh.token');
 
     const result = await useCase.execute({ refreshToken: raw });
 
@@ -56,7 +62,7 @@ describe('RefreshTokenUseCase', () => {
 
   it('thu hồi toàn bộ token của user nếu phát hiện refresh token đã bị revoke được dùng lại', async () => {
     const raw = 'reused.refresh.token';
-    mockTokens.verifyRefreshToken!.mockResolvedValue({ sub: 'user-1', jti: 'jti-1' });
+    verifyRefreshMock.mockResolvedValue({ sub: 'user-1', jti: 'jti-1' });
     mockRepo.findByTokenHash.mockResolvedValue({
       id: 'rt-1',
       userId: 'user-1',
@@ -78,7 +84,7 @@ describe('RefreshTokenUseCase', () => {
 
   it('ném UnauthorizedError khi refresh token hết hạn', async () => {
     const raw = 'expired.refresh.token';
-    mockTokens.verifyRefreshToken!.mockResolvedValue({ sub: 'user-1', jti: 'jti-1' });
+    verifyRefreshMock.mockResolvedValue({ sub: 'user-1', jti: 'jti-1' });
     mockRepo.findByTokenHash.mockResolvedValue({
       id: 'rt-1',
       userId: 'user-1',

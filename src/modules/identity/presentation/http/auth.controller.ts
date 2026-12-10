@@ -10,7 +10,6 @@ import {
   Controller,
   HttpCode,
   HttpStatus,
-  Optional,
   Post,
 } from "@nestjs/common";
 import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
@@ -31,8 +30,8 @@ export class AuthController {
   constructor(
     private readonly registerUserUseCase: RegisterUserUseCase,
     private readonly loginUseCase: LoginUseCase,
-    @Optional() private readonly refreshTokenUseCase?: RefreshTokenUseCase,
-    @Optional() private readonly logoutUseCase?: LogoutUseCase,
+    private readonly refreshTokenUseCase?: RefreshTokenUseCase,
+    private readonly logoutUseCase?: LogoutUseCase,
   ) {}
 
   @ApiOperation({ summary: "Dang ky user moi" })
