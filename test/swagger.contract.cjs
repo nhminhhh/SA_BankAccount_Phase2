@@ -70,7 +70,7 @@ async function main() {
         if (!path.includes('/auth/')) assert.ok(operation.responses['401']);
       }
     }
-    assert.equal(operations.length, 9);
+    assert.equal(operations.length, 11);
     const schemas = document.components.schemas;
     assert.ok(schemas.RegisterDto.required.includes('confirmPassword'));
     assert.ok(new RegExp(schemas.RegisterDto.properties.password.pattern)

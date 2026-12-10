@@ -71,7 +71,7 @@ export class AuthController {
   }
 
   @ApiOperation({ summary: "Dang xuat, thu hoi refresh token" })
-  @ApiResponse({ status: 204, description: "Dang xuat thanh cong" })
+  @ApiResponse(successResponse(204, "Dang xuat thanh cong"))
   @Public()
   @Post("logout")
   @HttpCode(HttpStatus.NO_CONTENT)
