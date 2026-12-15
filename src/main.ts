@@ -27,6 +27,13 @@ async function bootstrap() {
   const swaggerEnabled =
     configService.get<boolean>("app.swaggerEnabled") ?? true;
 
+  // Trust the first reverse-proxy hop (Nginx API Gateway) so req.ip reflects the real client IP.
+  const httpAdapter = app.getHttpAdapter();
+  const instance = httpAdapter.getInstance?.();
+  if (typeof instance?.set === "function") {
+    instance.set("trust proxy", 1);
+  }
+
   // Route hạ tầng (health probe, Prometheus scrape) nằm ngoài /api/v1.
   app.setGlobalPrefix("api/v1", {
     exclude: ["health/live", "health/ready", "metrics"],

@@ -73,6 +73,7 @@ export class AuthController {
   @ApiOperation({ summary: "Dang xuat, thu hoi refresh token" })
   @ApiResponse(successResponse(204, "Dang xuat thanh cong"))
   @Public()
+  @RateLimit({ max: 30, windowMs: 60_000 })
   @Post("logout")
   @HttpCode(HttpStatus.NO_CONTENT)
   async logout(@Body() dto: RefreshTokenDto): Promise<void> {

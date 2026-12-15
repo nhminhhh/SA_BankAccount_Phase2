@@ -19,5 +19,6 @@ export interface RefreshTokenRepositoryPort {
   create(input: CreateRefreshTokenInput): Promise<RefreshTokenRecord>;
   findByTokenHash(tokenHash: string): Promise<RefreshTokenRecord | null>;
   revokeById(id: string, revokedAt: Date): Promise<void>;
+  revokeIfActive?(id: string, revokedAt: Date): Promise<boolean>;
   revokeAllForUser(userId: string, revokedAt: Date): Promise<void>;
 }

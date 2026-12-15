@@ -67,14 +67,14 @@ Từ kết quả đo tải 27 lượt chính thức (76.960 requests, 0% lỗi) 
 
 ### 1. Minh — Nhánh `minh` *(Security, Auth & API Gateway / Bulkhead)*
 - **Kiến trúc chính:**
-  - [ ] Dựng **Nginx API Gateway** (`docker-compose.yml`, `nginx.conf`): routing `/api/v1/auth/*` và `/api/v1/*`, bật `limit_req_zone` (Rate Limiting) và forward `X-Request-Id`.
-  - [ ] Áp dụng **Bulkhead Pattern**: tách `auth-api` (hoặc `worker_threads` pool riêng cho Bcrypt) với giới hạn CPU quota riêng trên Kaggle để không làm nghẽn luồng giao dịch.
-  - [ ] Thêm **Refresh Token** + `/auth/refresh` + `/auth/logout` và `@nestjs/throttler`.
+  - [x] Dựng **Nginx API Gateway** (`docker-compose.yml`, `nginx.conf`): routing `/api/v1/auth/*` và `/api/v1/*`, bật `limit_req_zone` (Rate Limiting) và forward `X-Request-Id`.
+  - [x] Áp dụng **Bulkhead Pattern**: tách `auth-api` (hoặc `worker_threads` pool riêng cho Bcrypt) với giới hạn CPU quota riêng trên Kaggle để không làm nghẽn luồng giao dịch.
+  - [x] Thêm **Refresh Token** + `/auth/refresh` + `/auth/logout` và `@nestjs/throttler` (`RateLimitGuard`).
 - **Sửa lỗi nhỏ & bảo mật:**
-  - [ ] Bật `helmet()`, `enableCors()`, tắt Swagger khi `NODE_ENV=production` trong `main.ts`.
-  - [ ] Thêm `@MinLength(32)` cho `JWT_ACCESS_SECRET` trong `env.schema.ts`.
-  - [ ] Đồng bộ `DUMMY_HASH` theo `BCRYPT_ROUNDS`, bắt `P2002` trong `RegisterUserUseCase`, trim `fullName` trước khi validate độ dài.
-  - [ ] Sửa `requestIdMiddleware` ưu tiên giữ `X-Request-Id` từ Gateway; bổ sung redact `passwordHash`, `refreshToken`, `idempotencyKey`.
+  - [x] Bật `helmet()` (`securityHeadersMiddleware`), `enableCors()`, tắt Swagger khi `NODE_ENV=production` trong `main.ts`.
+  - [x] Thêm `@MinLength(32)` cho `JWT_ACCESS_SECRET` trong `env.schema.ts`.
+  - [x] Đồng bộ `DUMMY_HASH` theo `BCRYPT_ROUNDS`, bắt `P2002` trong `RegisterUserUseCase`, trim `fullName` trước khi validate độ dài.
+  - [x] Sửa `requestIdMiddleware` ưu tiên giữ `X-Request-Id` từ Gateway; bổ sung redact `passwordHash`, `refreshToken`, `idempotencyKey`.
 
 ### 2. Hướng — Nhánh `huong` *(Money Movement, Reliability & Data Integrity)*
 - **Kiến trúc chính:**

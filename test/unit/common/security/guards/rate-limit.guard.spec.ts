@@ -68,4 +68,44 @@ describe('RateLimitGuard', () => {
     expect(guard.canActivate(ctx)).toBe(true);
     expect(guard.canActivate(ctx)).toBe(true);
   });
+
+  it('không bị bypass khi attacker giả mạo X-Forwarded-For', () => {
+    const reflector = {
+      getAllAndOverride: jest.fn().mockReturnValue({ max: 1, windowMs: 60_000 }),
+    } as unknown as Reflector;
+
+    const guard = new RateLimitGuard(reflector, {
+      port: 3000,
+      globalPrefix: 'api/v1',
+      bcryptRounds: 12,
+      nodeEnv: 'production',
+      corsOrigins: '',
+      swaggerEnabled: false,
+      serviceRole: 'all',
+      rateLimitWindowMs: 60_000,
+      rateLimitMax: 120,
+      authRateLimitMax: 20,
+    });
+
+    class SpoofController {}
+    function spoofHandler() {}
+
+    const makeCtx = (spoofedXff: string) =>
+      ({
+        getHandler: () => spoofHandler,
+        getClass: () => SpoofController,
+        switchToHttp: () => ({
+          getRequest: () => ({
+            ip: '203.0.113.5',
+            headers: { 'x-forwarded-for': spoofedXff },
+          }),
+          getResponse: () => ({ setHeader: jest.fn() }),
+        }),
+      }) as unknown as ExecutionContext;
+
+    expect(guard.canActivate(makeCtx('1.1.1.1'))).toBe(true);
+    expect(() => guard.canActivate(makeCtx('2.2.2.2'))).toThrow(
+      RateLimitExceededError,
+    );
+  });
 });

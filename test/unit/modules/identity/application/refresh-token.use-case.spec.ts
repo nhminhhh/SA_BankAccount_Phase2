@@ -98,4 +98,31 @@ describe('RefreshTokenUseCase', () => {
       UnauthorizedError,
     );
   });
+
+  it('thu hồi toàn bộ phiên nếu revokeIfActive trả false do race condition song song', async () => {
+    const raw = 'concurrent.refresh.token';
+    verifyRefreshMock.mockResolvedValue({ sub: 'user-1', jti: 'jti-1' });
+    mockRepo.findByTokenHash.mockResolvedValue({
+      id: 'rt-1',
+      userId: 'user-1',
+      tokenHash: hashRefreshToken(raw),
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: null,
+      createdAt: new Date(),
+    });
+    mockRepo.revokeIfActive = jest.fn().mockResolvedValue(false);
+
+    await expect(useCase.execute({ refreshToken: raw })).rejects.toThrow(
+      UnauthorizedError,
+    );
+    expect(mockRepo.revokeIfActive).toHaveBeenCalledWith(
+      'rt-1',
+      expect.any(Date),
+    );
+    expect(mockRepo.revokeAllForUser).toHaveBeenCalledWith(
+      'user-1',
+      expect.any(Date),
+    );
+    expect(mockRepo.create).not.toHaveBeenCalled();
+  });
 });

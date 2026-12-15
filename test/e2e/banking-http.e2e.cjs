@@ -494,5 +494,7 @@ test('optional Idempotency-Key on transactions supports replay and conflict dete
     code: 'IDEMPOTENCY_KEY_CONFLICT',
   });
   assert.equal((await http(`/accounts/${a.id}`, { token: alice.token })).data.currentBalance, '150000');
-  assert.equal((await http(`/accounts/${a.id}/transactions`, { token: alice.token })).pagination.total, 2);
+  const txList = await http(`/accounts/${a.id}/transactions`, { token: alice.token });
+  assert.equal(txList.data.length, 2);
+  assert.equal(txList.pagination.hasMore, false);
 });

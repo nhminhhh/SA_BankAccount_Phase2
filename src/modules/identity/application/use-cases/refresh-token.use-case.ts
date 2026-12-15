@@ -43,7 +43,19 @@ export class RefreshTokenUseCase {
       throw new UnauthorizedError("EXPIRED_TOKEN");
     }
 
-    await this.refreshTokenRepository.revokeById(existing.id, now);
+    if (this.refreshTokenRepository.revokeIfActive) {
+      const revoked = await this.refreshTokenRepository.revokeIfActive(
+        existing.id,
+        now,
+      );
+      if (!revoked) {
+        // Concurrent rotation race: another request already consumed this token.
+        await this.refreshTokenRepository.revokeAllForUser(existing.userId, now);
+        throw new UnauthorizedError("INVALID_TOKEN");
+      }
+    } else {
+      await this.refreshTokenRepository.revokeById(existing.id, now);
+    }
 
     const newAccessToken = await this.tokenService.signAccessToken(payload.sub);
     const newJti = randomUUID();

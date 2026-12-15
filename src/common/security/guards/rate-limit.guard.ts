@@ -25,7 +25,10 @@ export class RateLimitExceededError extends AppError {
 
 interface BucketEntry {
   timestamps: number[];
+  windowMs: number;
 }
+
+const MAX_BUCKETS = 10_000;
 
 @Injectable()
 export class RateLimitGuard implements CanActivate {
@@ -59,13 +62,9 @@ export class RateLimitGuard implements CanActivate {
     const req = http.getRequest<Request>();
     const res = http.getResponse<Response>();
 
-    const forwarded = req.headers?.["x-forwarded-for"];
-    const clientIp =
-      (Array.isArray(forwarded) ? forwarded[0] : forwarded)
-        ?.split(",")[0]
-        ?.trim() ||
-      req.ip ||
-      "unknown";
+    // Use req.ip (derived via Express trust proxy) instead of raw X-Forwarded-For
+    // to prevent attackers from spoofing X-Forwarded-For to bypass rate limits.
+    const clientIp = req.ip || req.socket?.remoteAddress || "unknown";
     const routeKey = `${context.getClass().name}:${context.getHandler().name}`;
     const bucketKey = `${clientIp}:${routeKey}`;
 
@@ -74,8 +73,19 @@ export class RateLimitGuard implements CanActivate {
 
     let entry = this.buckets.get(bucketKey);
     if (!entry) {
-      entry = { timestamps: [] };
+      if (this.buckets.size >= MAX_BUCKETS) {
+        this.pruneExpired(now);
+        if (this.buckets.size >= MAX_BUCKETS) {
+          const oldestKey = this.buckets.keys().next().value;
+          if (oldestKey !== undefined) {
+            this.buckets.delete(oldestKey);
+          }
+        }
+      }
+      entry = { timestamps: [], windowMs };
       this.buckets.set(bucketKey, entry);
+    } else {
+      entry.windowMs = windowMs;
     }
 
     entry.timestamps = entry.timestamps.filter((ts) => ts > windowStart);
@@ -102,14 +112,15 @@ export class RateLimitGuard implements CanActivate {
     this.cleanupCounter += 1;
     if (this.cleanupCounter >= 1000) {
       this.cleanupCounter = 0;
-      this.pruneExpired(windowStart);
+      this.pruneExpired(now);
     }
 
     return true;
   }
 
-  private pruneExpired(cutoff: number): void {
+  private pruneExpired(now: number): void {
     for (const [key, entry] of this.buckets.entries()) {
+      const cutoff = now - entry.windowMs;
       entry.timestamps = entry.timestamps.filter((ts) => ts > cutoff);
       if (entry.timestamps.length === 0) {
         this.buckets.delete(key);
