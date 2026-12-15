@@ -30,8 +30,8 @@ export class AuthController {
   constructor(
     private readonly registerUserUseCase: RegisterUserUseCase,
     private readonly loginUseCase: LoginUseCase,
-    private readonly refreshTokenUseCase?: RefreshTokenUseCase,
-    private readonly logoutUseCase?: LogoutUseCase,
+    private readonly refreshTokenUseCase: RefreshTokenUseCase,
+    private readonly logoutUseCase: LogoutUseCase,
   ) {}
 
   @ApiOperation({ summary: "Dang ky user moi" })
@@ -67,7 +67,7 @@ export class AuthController {
   @Post("refresh")
   @HttpCode(HttpStatus.OK)
   refresh(@Body() dto: RefreshTokenDto) {
-    return this.refreshTokenUseCase!.execute(dto);
+    return this.refreshTokenUseCase.execute(dto);
   }
 
   @ApiOperation({ summary: "Dang xuat, thu hoi refresh token" })
@@ -77,6 +77,6 @@ export class AuthController {
   @Post("logout")
   @HttpCode(HttpStatus.NO_CONTENT)
   async logout(@Body() dto: RefreshTokenDto): Promise<void> {
-    await this.logoutUseCase!.execute(dto);
+    await this.logoutUseCase.execute(dto);
   }
 }

@@ -1,11 +1,15 @@
 import { AuthController } from '@src/modules/identity/presentation/http/auth.controller';
 import { RegisterUserUseCase } from '@src/modules/identity/application/use-cases/register-user.use-case';
 import { LoginUseCase } from '@src/modules/identity/application/use-cases/login.use-case';
+import { RefreshTokenUseCase } from '@src/modules/identity/application/use-cases/refresh-token.use-case';
+import { LogoutUseCase } from '@src/modules/identity/application/use-cases/logout.use-case';
 
 describe('AuthController', () => {
   let controller: AuthController;
   let mockRegisterUseCase: { execute: jest.Mock };
   let mockLoginUseCase: { execute: jest.Mock };
+  let mockRefreshUseCase: { execute: jest.Mock };
+  let mockLogoutUseCase: { execute: jest.Mock };
 
   beforeEach(() => {
     mockRegisterUseCase = {
@@ -14,9 +18,17 @@ describe('AuthController', () => {
     mockLoginUseCase = {
       execute: jest.fn(),
     };
+    mockRefreshUseCase = {
+      execute: jest.fn(),
+    };
+    mockLogoutUseCase = {
+      execute: jest.fn(),
+    };
     controller = new AuthController(
       mockRegisterUseCase as unknown as RegisterUserUseCase,
       mockLoginUseCase as unknown as LoginUseCase,
+      mockRefreshUseCase as unknown as RefreshTokenUseCase,
+      mockLogoutUseCase as unknown as LogoutUseCase,
     );
   });
 
@@ -68,6 +80,33 @@ describe('AuthController', () => {
 
       expect(mockLoginUseCase.execute).toHaveBeenCalledWith(dto);
       expect(result).toEqual(expectedResponse);
+    });
+  });
+
+  describe('refresh', () => {
+    it('gọi refreshTokenUseCase.execute với đúng DTO', async () => {
+      const dto = { refreshToken: 'refresh.token.value' };
+      const expectedResponse = {
+        accessToken: 'new.access.token',
+        refreshToken: 'new.refresh.token',
+      };
+      mockRefreshUseCase.execute.mockResolvedValue(expectedResponse);
+
+      const result = await controller.refresh(dto);
+
+      expect(mockRefreshUseCase.execute).toHaveBeenCalledWith(dto);
+      expect(result).toEqual(expectedResponse);
+    });
+  });
+
+  describe('logout', () => {
+    it('gọi logoutUseCase.execute với đúng DTO', async () => {
+      const dto = { refreshToken: 'refresh.token.value' };
+      mockLogoutUseCase.execute.mockResolvedValue(undefined);
+
+      await controller.logout(dto);
+
+      expect(mockLogoutUseCase.execute).toHaveBeenCalledWith(dto);
     });
   });
 });
