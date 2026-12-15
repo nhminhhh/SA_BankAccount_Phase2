@@ -74,7 +74,20 @@ Ghi chú phương pháp:
    - **`list` đơn lẻ:** Ở 1 VU, p50 giảm `2.93 → 2.44 ms (-16.7%)`, CPU ở 20 VU giảm `31.13% → 21.07% (-32.3%)`. Tuy nhiên ở 20 VU đơn lẻ, p95 tăng nhẹ `6.13 → 11.75 ms` do thêm chi phí JSON logging + Redis network round-trip + `core-api` chỉ chạy trên 3 vCPU thay vì 4 vCPU. Điều này khẳng định: Redis Cache không giúp `GET /accounts` nhanh hơn đáng kể khi DB đang rảnh, nhưng **cực kỳ giá trị trong Mixed Workload** khi Primary DB đang chịu tải ghi `FOR UPDATE`.
    - **`debit` 20 VU trên 1 tài khoản nóng:** **Tail latency p99 giảm 37.6% (`171.67 → 107.20 ms`)** nhờ `InProcessPartitionedWriteQueue` điều tiết thứ tự vào DB, tránh tranh chấp khóa đột biến. Tuy nhiên RPS giảm `148.87 → 112.77 req/s (-24.2%)` và p50 tăng `23.41 → 76.46 ms` do chi phí tuần tự hóa trên queue in-process, ghi `Idempotency-Key` và xóa cache sau commit.
 
-## 7. Cách tái lập
+## 7. Ánh xạ Quality Attributes & Hướng phát triển
+
+| Thay đổi kiến trúc | Quality Attribute mục tiêu | Bằng chứng / Chỉ số kiểm chứng |
+| :--- | :--- | :--- |
+| **Process-level Bulkhead** (`auth-api` vs `core-api`) + Nginx Gateway | **Availability & Latency** (cô lập lỗi/quá tải CPU) | Trong Mixed Workload, `mixed-read` tăng `+50.0%` RPS (`p95: 95.49 → 12.53 ms`), `mixed-withdraw` tăng `+45.4%` RPS (`p95: 458.63 → 123.07 ms`) dù `login` đang bão hòa ở CPU 0. |
+| **CQRS nhẹ + Redis Cache-Aside** + Circuit Breaker | **Throughput & Latency** (nhánh đọc khi DB đang chịu lock) + **Availability** (fallback DB khi Redis lỗi) | `mixed-read` đạt `185.88 req/s`, `p95 = 12.53 ms`; E2E test xác nhận Redis ngắt kết nối vẫn phục vụ bình thường từ PostgreSQL. |
+| **Partitioned Write Queue** + `lock_timeout` + Selective Retry | **Latency (Tail) & Data Integrity** | `debit` 20 VU: `p99` giảm `-37.6%` (`171.67 → 107.20 ms`); `72/72` lượt chạy đối soát `balance_ok = true`. |
+| **Architecture Boundary Test** (`architecture.spec.ts`) + CI | **Maintainability & Security** | `50` unit suites (`442` tests) + `6` integration suites (`61` tests) + `14` E2E tests pass 100%, không phụ thuộc chéo tầng `domain`/`application`. |
+
+**Hướng phát triển tiếp theo (không áp dụng lúc này để tránh over-engineering):**
+- **Push / Event-driven (WebSocket/SSE + Transactional Outbox + Message Broker):** Hiện tại các thao tác chuyển khoản và nạp/rút đều trả kết quả đồng bộ qua REST API nên chưa cần Message Broker hay WebSocket/SSE. Nếu mở rộng tính năng thông báo biến động số dư realtime cho ứng dụng mobile/web hoặc gửi email/biên lai bất đồng bộ, có thể tách sự kiện qua **Transactional Outbox + RabbitMQ/Kafka** và đẩy về client qua **SSE/WebSocket** thay vì client polling.
+- **Distributed Write Queue:** Khi scale ngang nhiều replica `core-api`, chuyển `InProcessPartitionedWriteQueue` sang Redis Streams hoặc BullMQ shard theo `accountId` và bật cấu hình `docker-compose.pgbouncer.yml`.
+
+## 8. Cách tái lập
 
 1. Mở [`docs/performance/kaggle-load-test.ipynb`](./kaggle-load-test.ipynb) trên Kaggle (Accelerator: `None`, Internet: `On`).
 2. Giữ `MODE = 'full'`, `REFS = {'before': 'phase1-baseline', 'after': 'main'}`.
