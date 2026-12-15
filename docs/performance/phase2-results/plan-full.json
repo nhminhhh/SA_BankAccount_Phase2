@@ -1,0 +1,56 @@
+{
+  "mode": "full",
+  "refs": {
+    "before": "335f0e6a2bd537114f4a7d43943a0876b68687f8",
+    "after": "c724cf4bba408f4e2c38cf8db3cdf0145284beb3"
+  },
+  "cases": [
+    [
+      "login",
+      1
+    ],
+    [
+      "login",
+      5
+    ],
+    [
+      "login",
+      20
+    ],
+    [
+      "list",
+      1
+    ],
+    [
+      "list",
+      5
+    ],
+    [
+      "list",
+      20
+    ],
+    [
+      "debit",
+      1
+    ],
+    [
+      "debit",
+      5
+    ],
+    [
+      "debit",
+      20
+    ]
+  ],
+  "repeats": 3,
+  "duration": "60s",
+  "mixed_repeats": 3,
+  "mixed": {
+    "login_vus": 20,
+    "read_vus": 20,
+    "withdraw_vus": 20,
+    "repeats": 3
+  },
+  "warmup": "10s",
+  "reverse_even_repeat": true
+}

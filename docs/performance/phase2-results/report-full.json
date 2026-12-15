@@ -1,0 +1,27 @@
+{
+  "mode": "full",
+  "sources": {
+    "before": "335f0e6a2bd537114f4a7d43943a0876b68687f8",
+    "after": "c724cf4bba408f4e2c38cf8db3cdf0145284beb3"
+  },
+  "expected_runs": 72,
+  "completed_rows": 72,
+  "balance_ok": true,
+  "error_threshold_pass": true,
+  "overdraft_check": {
+    "before": {
+      "success_201": 10,
+      "insufficient_409": 10,
+      "final_balance": "0",
+      "api_balance": "0",
+      "debit_entries": 10
+    },
+    "after": {
+      "success_201": 10,
+      "insufficient_409": 10,
+      "final_balance": "0",
+      "api_balance": "0",
+      "debit_entries": 10
+    }
+  }
+}

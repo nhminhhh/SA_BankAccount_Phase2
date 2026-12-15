@@ -1,6 +1,30 @@
-# SA Bank Account - Dịch vụ quản lý tài khoản và giao dịch ngân hàng
+# SA Bank Account — Phase 2 (Cải tiến Kiến trúc & Hiệu năng)
 
-Dự án môn học **Kiến trúc Phần mềm**.
+Dự án môn học **Kiến trúc Phần mềm** — Pha 2 cải tiến từ bản gốc [`HUY-TD16/SA_BankAccount`](https://github.com/HUY-TD16/SA_BankAccount) (nhánh baseline [`phase1-baseline`](../../tree/phase1-baseline)), tập trung giải quyết các điểm nghẽn khi tải hỗn hợp, bảo mật, độ tin cậy giao dịch và khả năng quan sát hệ thống.
+
+## Tóm tắt cải tiến Pha 2 & Kết quả đo trên Kaggle CPU
+
+| Mảng cải tiến | Thay đổi chính | Lý do / Tài liệu |
+| :--- | :--- | :--- |
+| **Bảo mật & Cô lập CPU Auth** | Nginx API Gateway (`limit_req_zone`, `X-Request-Id`), Process-level Bulkhead (`SERVICE_ROLE=auth\|core`), Refresh Token rotation, `helmet`, tắt Swagger ở `production`, đồng bộ `DUMMY_HASH` theo `BCRYPT_ROUNDS` | [ADR-0001](docs/adr/0001-auth-bulkhead-and-gateway.md) |
+| **Tài khoản nóng & Idempotency** | `InProcessPartitionedWriteQueue` (sharded theo `accountId`), `lock_timeout`, retry chọn lọc transient DB errors, `requestHash` SHA-256 (`409`) cho cả chuyển khoản và nạp/rút, fix ép kiểu `Decimal -> string` | [ADR-0002](docs/adr/0002-hot-account-contention-and-idempotency.md) |
+| **Đọc & Phân trang sao kê** | CQRS nhẹ + Redis Cache-Aside (invalidate sau khi `COMMIT` thành công) + Circuit Breaker fallback về PostgreSQL; nâng cấp lịch sử giao dịch sang Cursor Pagination | [ADR-0003](docs/adr/0003-cqrs-read-cache-and-cursor-pagination.md) |
+| **Quan sát & Kiểm chứng** | `/health/live`, `/health/ready`, `/metrics` (Prometheus), JSON logging, Architecture Boundary Test (`test/unit/architecture.spec.ts`), GitHub Actions CI | [ADR-0004](docs/adr/0004-observability-and-health-monitoring.md) |
+
+### Kết quả đo Trước / Sau trên cùng 1 phiên Kaggle CPU (4 vCPU, 30 GiB RAM)
+
+> Đo 3 lượt × 60s (cộng 10s warm-up) xen kẽ `before` (`335f0e6`) và `after` (`c724cf4`), `BCRYPT_ROUNDS=12`, **0% lỗi**, **72/72 lượt đối soát số dư chính xác 100%** ([Báo cáo đầy đủ](docs/performance/phase2-load-test.md) · [Notebook Kaggle](https://www.kaggle.com/code/nhatminhnguyenn/notebook1be64766f5)).
+
+| Kịch bản | Trước RPS → Sau RPS | Trước p95 → Sau p95 (ms) | Ghi chú |
+| :--- | ---: | ---: | :--- |
+| **Mixed: Đọc tài khoản (20 VU)** | 123.95 → **185.88 (+50.0%)** | 95.49 → **12.53 (-86.9%)** | Hết bị login kéo chậm nhờ Bulkhead + Cache-Aside |
+| **Mixed: Rút tiền (20 VU)** | 69.37 → **100.88 (+45.4%)** | 458.63 → **123.07 (-73.2%)** | p99 giảm 77.0% (`652.45 → 150.25 ms`) |
+| **Mixed: Login (20 VU)** | 12.50 → 4.20 (-66.4%) | 1,715.23 → 5,067.92 | Chủ đích ghim `auth-api` ở 1 vCPU để bảo vệ `core-api` |
+| **Đơn lẻ: Rút tiền (20 VU)** | 148.87 → 112.77 (-24.2%) | 88.76 → 95.93 (+8.1%) | **p99 giảm 37.6%** (`171.67 → 107.20 ms`); đánh đổi chi phí queue + Idempotency |
+| **Đơn lẻ: Đọc (1 VU / 20 VU)** | 9.60→9.65 / 191.17→184.42 | 3.46→3.18 / 6.13→11.75 | CPU ở 20 VU giảm 32.3% (`31.13% → 21.07%`) |
+
+---
+
 Hệ thống backend cung cấp RESTful API quản lý vòng đời tài khoản ngân hàng và các giao dịch tài chính nội bộ bao gồm đăng ký, đăng nhập, mở tài khoản, nạp tiền, rút tiền, chuyển khoản và truy vấn sao kê.
 
 Mục tiêu trọng tâm của dự án là giải quyết triệt để các bài toán kỹ thuật đặc thù trong ngành ngân hàng: **đảm bảo tính toàn vẹn số dư**, **chống rút quá số dư**, **triệt tiêu deadlock khi chuyển tiền đồng thời**, và **chống trừ tiền trùng lặp**.
@@ -128,7 +152,7 @@ Khi có lỗi, hệ thống không bao giờ để lộ stack trace ra ngoài:
 1. **Clone repository và chuẩn bị file cấu hình:**
    ```powershell
    git clone https://github.com/nhminhhh/SA_BankAccount_Phase2.git
-   cd SA_BankAccount
+   cd SA_BankAccount_Phase2
    if (-not (Test-Path .env)) { Copy-Item .env.example .env }
    ```
 
@@ -163,36 +187,20 @@ Khi có lỗi, hệ thống không bao giờ để lộ stack trace ra ngoài:
    docker compose down
    ```
 
-## 6. Kết quả kiểm thử và đo tải thực tế
+## 6. Kết quả kiểm thử tự động
 
-Dự án được kiểm thử toàn diện từ Unit Test đến Performance Test:
-– **Unit và Integration Test:** 25 test suites, 172 test cases passed 100%. Chạy lệnh: `npm test`.  
-– **Swagger Contract Test:** Kiểm tra tính hợp lệ của tài liệu OpenAPI. Chạy lệnh: `npm run test:swagger`.  
+Dự án được kiểm thử nhiều tầng trong CI (`.github/workflows/ci.yml`):
+– **Unit Test & Architecture Boundary Test:** `50` test suites, `442` test cases passed (`npm test`).  
+– **Integration Test (PostgreSQL 15 thật):** `6` test suites, `61` test cases passed (`npx jest --config jest.integration.config.js --runInBand`).  
+– **HTTP E2E Test (PostgreSQL 15 + Redis 7 thật):** `14` test cases passed (`npm run test:e2e`).  
+– **Swagger Contract Test:** `11` operations passed (`npm run test:swagger`).  
 
-### Báo cáo kiểm thử tải độc lập trên Kaggle CPU
-Nhóm đã tiến hành chạy bài test tải thực tế bằng công cụ Grafana k6 trên máy chủ Kaggle CPU với cấu hình Intel Xeon 2.20 GHz, 4 Cores, 30GB RAM, PostgreSQL 15.19. Tổng cộng thực hiện **27 lượt đo chính thức**, xử lý **76.960 requests**, đạt **tỉ lệ lỗi 0%** và toàn bộ số dư đối soát sau tải đều chính xác tuyệt đối.
-
-| Kịch bản kiểm thử | Tải đồng thời | Throughput (Req/giây) | p50 Latency (ms) | p95 Latency (ms) | p99 Latency (ms) | Tải CPU API |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Đăng nhập** | 1 VU | 2.50 | 297.08 | 309.99 | 321.65 | 74.18% |
-| | 5 VU | 10.86 | 352.83 | 388.96 | 422.55 | 369.32% |
-| | 20 VU | 11.34 | 1,649.11 | 1,736.08 | 1,783.00 | 388.99% |
-| **Xem tài khoản** | 1 VU | 9.49 | 3.89 | 4.37 | 4.91 | 3.64% |
-| | 5 VU | 47.17 | 4.49 | 6.19 | 8.61 | 14.80% |
-| | 20 VU | 188.60 | 4.27 | 7.40 | 15.70 | 49.54% |
-| **Rút tiền** | 1 VU | 8.88 | 11.11 | 13.12 | 16.57 | 6.11% |
-| | 5 VU | 44.52 | 10.76 | 13.25 | 21.30 | 24.82% |
-| | 20 VU | 99.44 | 44.74 | 324.30 | 582.51 | 61.80% |
-
-#### Nhận xét phân tích hiệu năng
-1. **Luồng đọc:** Đạt hiệu năng cao và ổn định, độ trễ p50 chỉ khoảng 4ms ngay cả khi chịu tải 20 VU với 188 req/giây. Điều này chứng minh việc tách biệt câu lệnh truy vấn không bọc trong lock đã giải phóng tối đa tài nguyên.
-2. **Luồng ghi:** Đạt gần 100 req/giây ở 20 VU với 0% lỗi. Độ trễ ở đuôi p95 và p99 tăng lên phản ánh thời gian xếp hàng chờ giải phóng khóa dòng của các tiến trình cạnh tranh trên cùng một tài khoản, đảm bảo tuyệt đối không có tài khoản nào bị âm tiền.
-3. **Luồng đăng nhập:** Chạm trần ở mức xấp xỉ 11.3 req/giây do chi phí tính toán của thuật toán băm Bcrypt chi phí 12 chiếm trọn 4 lõi CPU. Đây là đặc tính bảo mật có chủ đích nhằm chống tấn công vét cạn mật khẩu.
+Chi tiết số liệu và phân tích đo tải Trước/Sau trên Kaggle CPU xem tại [Báo cáo kiểm thử tải Pha 2](docs/performance/phase2-load-test.md).
 
 ## 7. Cấu trúc thư mục mã nguồn
 
 ```text
-SA_BankAccount/
+SA_BankAccount_Phase2/
 ├── src/
 │   ├── app.module.ts                   # Module gốc cấu hình hệ thống
 │   ├── main.ts                         # Điểm khởi chạy ứng dụng
@@ -231,4 +239,6 @@ SA_BankAccount/
 – [Hướng dẫn thực thi các bộ kiểm thử](docs/project-guide/06-testing.md)  
 – [Phân tích 9 tình huống xung đột đồng thời và cách xử lý](docs/project-guide/08-problem-scenarios.md)  
 – [Báo cáo chi tiết đo tải k6 trên Kaggle](docs/performance/phase1-load-test.md)  
+– [Kế hoạch & phân tích 30 lỗ hổng Pha 2](docs/phase2-improvement-plan.md)  
+– [Các quyết định kiến trúc Pha 2 (ADR-0001 → ADR-0004)](docs/adr/0001-auth-bulkhead-and-gateway.md)  
 – [Báo cáo đo tải Pha 2 — Trước/Sau và Mixed Workload](docs/performance/phase2-load-test.md)  

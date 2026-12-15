@@ -1,0 +1,16 @@
+{
+  "before": {
+    "success_201": 10,
+    "insufficient_409": 10,
+    "final_balance": "0",
+    "api_balance": "0",
+    "debit_entries": 10
+  },
+  "after": {
+    "success_201": 10,
+    "insufficient_409": 10,
+    "final_balance": "0",
+    "api_balance": "0",
+    "debit_entries": 10
+  }
+}
