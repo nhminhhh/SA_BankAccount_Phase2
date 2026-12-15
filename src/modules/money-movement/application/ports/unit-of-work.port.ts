@@ -25,6 +25,8 @@ export interface CreateTransactionEntryInput {
   amount: string;
   balanceAfter: string;
   description?: string | null;
+  idempotencyKey?: string | null;
+  requestHash?: string | null;
 }
 
 export interface TransactionEntryRecord {
@@ -37,7 +39,14 @@ export interface TransactionEntryRecord {
   balanceAfter: string;
   status: string;
   description: string | null;
+  idempotencyKey: string | null;
+  requestHash: string | null;
   createdAt: Date;
+}
+
+export interface TransactionExecutionResult {
+  transaction: TransactionEntryRecord;
+  isReplay: boolean;
 }
 
 export interface CreateTransferInput {
@@ -47,6 +56,7 @@ export interface CreateTransferInput {
   amount: string;
   description?: string | null;
   idempotencyKey: string;
+  requestHash: string;
 }
 
 export interface TransferRecord {
@@ -57,6 +67,7 @@ export interface TransferRecord {
   amount: string;
   description: string | null;
   idempotencyKey: string;
+  requestHash: string | null;
   status: string;
   createdAt: Date;
 }
@@ -74,6 +85,10 @@ export interface MoneyMovementTransactionContext {
   };
 
   transactions: {
+    findByAccountAndIdempotencyKey(
+      accountId: string,
+      idempotencyKey: string,
+    ): Promise<TransactionEntryRecord | null>;
     create(input: CreateTransactionEntryInput): Promise<TransactionEntryRecord>;
   };
 
@@ -87,8 +102,14 @@ export interface MoneyMovementTransactionContext {
   };
 }
 
+export interface UnitOfWorkExecuteOptions {
+  partitionKeys?: readonly string[];
+}
+
 export interface UnitOfWorkPort {
+  findAccountIdByNumber?(accountNumber: string): Promise<string | null>;
   execute<T>(
     work: (ctx: MoneyMovementTransactionContext) => Promise<T>,
+    options?: UnitOfWorkExecuteOptions,
   ): Promise<T>;
 }

@@ -39,11 +39,27 @@ export class SameSourceDestinationError extends AppError {
   }
 }
 
-export class IdempotencyKeyReusedError extends AppError {
-  readonly errorCode = 'IDEMPOTENCY_KEY_REUSED';
+export class IdempotencyKeyConflictError extends AppError {
+  readonly errorCode = 'IDEMPOTENCY_KEY_CONFLICT';
   readonly httpStatus = 409;
 
-  constructor(message = 'Idempotency key has already been used with different parameters') {
+  constructor(
+    message = 'Idempotency key has already been used with a different request payload',
+  ) {
+    super(message);
+  }
+}
+
+/** @deprecated Use IdempotencyKeyConflictError */
+export { IdempotencyKeyConflictError as IdempotencyKeyReusedError };
+
+export class ServiceBusyError extends AppError {
+  readonly errorCode = 'SERVICE_UNAVAILABLE';
+  readonly httpStatus = 503;
+
+  constructor(
+    message = 'Account is temporarily busy under high contention; please retry',
+  ) {
     super(message);
   }
 }

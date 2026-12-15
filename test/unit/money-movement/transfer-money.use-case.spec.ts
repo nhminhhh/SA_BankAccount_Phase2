@@ -1,7 +1,12 @@
 import { describe, beforeEach, it, expect } from '@jest/globals';
 import { FakeUnitOfWork } from '../../helpers/fakes/fake-unit-of-work';
 import { TransferMoneyUseCase } from '@src/modules/money-movement/application/use-cases/transfer-money.use-case';
-import { InsufficientFundsError, AccountNotFoundError, AccountClosedError } from '@src/modules/money-movement/domain/errors';
+import {
+  InsufficientFundsError,
+  AccountNotFoundError,
+  AccountClosedError,
+  IdempotencyKeyConflictError,
+} from '@src/modules/money-movement/domain/errors';
 
 describe('TransferMoneyUseCase (Unit Tests)', () => {
   let fakeUnitOfWork: FakeUnitOfWork;
@@ -81,17 +86,31 @@ describe('TransferMoneyUseCase (Unit Tests)', () => {
     initiatedByUserId: 'User_1',
   };
 
-  it('returns 404 for a closed destination without changing balances or history', async () => {
+  it('returns 409 ACCOUNT_NOT_ACTIVE for a closed destination without changing balances or history', async () => {
     fakeUnitOfWork.accountsDb.get('ACCOUNT_B')!.status = 'CLOSED';
 
     await expect(useCase.execute(request)).rejects.toMatchObject({
-      errorCode: 'ACCOUNT_NOT_FOUND',
-      httpStatus: 404,
+      errorCode: 'ACCOUNT_NOT_ACTIVE',
+      httpStatus: 409,
     });
     expect(fakeUnitOfWork.accountsDb.get('ACCOUNT_A')!.currentBalance).toBe('50000');
     expect(fakeUnitOfWork.accountsDb.get('ACCOUNT_B')!.currentBalance).toBe('0');
     expect(fakeUnitOfWork.transfersDb.size).toBe(0);
     expect(fakeUnitOfWork.transactionsDb.size).toBe(0);
+  });
+
+  it('replays a completed transfer after the destination closes without writing again', async () => {
+    const original = await useCase.execute(request);
+    fakeUnitOfWork.accountsDb.get('ACCOUNT_B')!.status = 'CLOSED';
+
+    await expect(useCase.execute(request)).resolves.toEqual({
+      transfer: original.transfer,
+      isReplay: true,
+    });
+    expect(fakeUnitOfWork.accountsDb.get('ACCOUNT_A')!.currentBalance).toBe('0');
+    expect(fakeUnitOfWork.accountsDb.get('ACCOUNT_B')!.currentBalance).toBe('50000');
+    expect(fakeUnitOfWork.transfersDb.size).toBe(1);
+    expect(fakeUnitOfWork.transactionsDb.size).toBe(2);
   });
 
   it('replays a completed transfer after the source closes without writing again', async () => {
@@ -131,5 +150,98 @@ describe('TransferMoneyUseCase (Unit Tests)', () => {
     });
     expect(fakeUnitOfWork.transfersDb.size).toBe(1);
     expect(fakeUnitOfWork.transactionsDb.size).toBe(2);
+  });
+
+  describe('Idempotency-Key requestHash conflict detection', () => {
+    const baseRequest = {
+      sourceAccountId: 'ACCOUNT_A',
+      destinationAccountNumber: 'ACC_NUM_B',
+      amount: '10000',
+      idempotencyKey: 'idem-hash-key-0001',
+      initiatedByUserId: 'User_1',
+    };
+
+    beforeEach(() => {
+      fakeUnitOfWork.accountsDb.set('ACCOUNT_C', {
+        id: 'ACCOUNT_C',
+        userId: 'User_3',
+        accountNumber: 'ACC_NUM_C',
+        currentBalance: '0',
+        status: 'ACTIVE',
+      });
+    });
+
+    it('rejects with 409 IDEMPOTENCY_KEY_CONFLICT when amount changes', async () => {
+      await useCase.execute(baseRequest);
+
+      await expect(
+        useCase.execute({ ...baseRequest, amount: '20000' }),
+      ).rejects.toMatchObject({
+        errorCode: 'IDEMPOTENCY_KEY_CONFLICT',
+        httpStatus: 409,
+      });
+      expect(fakeUnitOfWork.accountsDb.get('ACCOUNT_A')!.currentBalance).toBe('40000');
+    });
+
+    it('rejects with 409 IDEMPOTENCY_KEY_CONFLICT when destination changes to another account', async () => {
+      await useCase.execute(baseRequest);
+
+      await expect(
+        useCase.execute({ ...baseRequest, destinationAccountNumber: 'ACC_NUM_C' }),
+      ).rejects.toThrow(IdempotencyKeyConflictError);
+    });
+
+    it('rejects with 409 IDEMPOTENCY_KEY_CONFLICT when destination changes to nonexistent or same account', async () => {
+      await useCase.execute(baseRequest);
+
+      await expect(
+        useCase.execute({ ...baseRequest, destinationAccountNumber: '999999999999' }),
+      ).rejects.toThrow(IdempotencyKeyConflictError);
+
+      await expect(
+        useCase.execute({ ...baseRequest, destinationAccountNumber: 'ACC_NUM_A' }),
+      ).rejects.toThrow(IdempotencyKeyConflictError);
+    });
+
+    it('rejects with 409 IDEMPOTENCY_KEY_CONFLICT when description changes and replays when omitted identically', async () => {
+      await useCase.execute(baseRequest);
+
+      const replay = await useCase.execute({ ...baseRequest, description: undefined });
+      expect(replay.isReplay).toBe(true);
+
+      await expect(
+        useCase.execute({ ...baseRequest, description: 'changed' }),
+      ).rejects.toThrow(IdempotencyKeyConflictError);
+    });
+
+    it('supports legacy transfer rows where requestHash is null', async () => {
+      fakeUnitOfWork.transfersDb.set('legacy-tf', {
+        id: 'legacy-tf',
+        sourceAccountId: 'ACCOUNT_A',
+        destinationAccountId: 'ACCOUNT_B',
+        initiatedByUserId: 'User_1',
+        amount: '10000',
+        description: null,
+        idempotencyKey: 'legacy-key-000001',
+        requestHash: null,
+        status: 'COMPLETED',
+        createdAt: new Date(),
+      });
+
+      const replay = await useCase.execute({
+        ...baseRequest,
+        idempotencyKey: 'legacy-key-000001',
+      });
+      expect(replay.isReplay).toBe(true);
+      expect(replay.transfer.id).toBe('legacy-tf');
+
+      await expect(
+        useCase.execute({
+          ...baseRequest,
+          idempotencyKey: 'legacy-key-000001',
+          amount: '25000',
+        }),
+      ).rejects.toThrow(IdempotencyKeyConflictError);
+    });
   });
 });

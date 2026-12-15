@@ -15,6 +15,8 @@
  * - KHÔNG bao giờ dùng `number`/`float` để cộng trừ tiền ở bất kỳ đâu trong domain/application.
  */
 export class Money {
+  static readonly MAX_VND = 999_999_999_999_999_999n;
+
   private readonly amountMinor: bigint; // VND là đơn vị nhỏ nhất, không có minor unit phụ
 
   private constructor(amountMinor: bigint) {
@@ -53,7 +55,7 @@ export class Money {
 
   /**
    * Trừ tiền. Đây CHỈ LÀ HÀNG RÀO CUỐI - use case phải tự kiểm tra
-   * `isGreaterThanOrEqual` Tđể throw RƯỚC khi gọi subtract() đúng
+   * `isGreaterThanOrEqual` để throw TRƯỚC khi gọi subtract() đúng
    * InsufficientFundsError (409) theo domain error của module, thay vì để
    * lỗi kỹ thuật chung chung này lọt ra ngoài.
    */
@@ -77,6 +79,10 @@ export class Money {
 
   equals(other: Money): boolean {
     return this.amountMinor === other.amountMinor;
+  }
+
+  exceedsMax(): boolean {
+    return this.amountMinor > Money.MAX_VND;
   }
 
   /** Dùng khi ghi xuống cột numeric(18,0) qua Prisma */

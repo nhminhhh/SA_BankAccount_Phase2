@@ -1,7 +1,12 @@
 import { describe, beforeEach, it, expect } from '@jest/globals';
 import { FakeUnitOfWork } from '../../helpers/fakes/fake-unit-of-work';
 import { WithdrawMoneyUseCase } from '@src/modules/money-movement/application/use-cases/withdraw-money.use-case';
-import { AccountNotFoundError, AccountClosedError, InsufficientFundsError } from '@src/modules/money-movement/domain/errors';
+import {
+  AccountNotFoundError,
+  AccountClosedError,
+  InsufficientFundsError,
+  IdempotencyKeyConflictError,
+} from '@src/modules/money-movement/domain/errors';
 
 describe('WithdrawMoneyUseCase (Unit Tests)', () => {
   let fakeUnitOfWork: FakeUnitOfWork;
@@ -28,11 +33,12 @@ describe('WithdrawMoneyUseCase (Unit Tests)', () => {
       description: 'Withdraw test',
     });
 
-    expect(result.status).toBe('SUCCESS');
-    expect(result.transactionType).toBe('DEBIT');
-    expect(result.referenceType).toBe('CASH_WITHDRAWAL');
-    expect(result.amount).toBe('40000');
-    expect(result.balanceAfter).toBe('60000');
+    expect(result.isReplay).toBe(false);
+    expect(result.transaction.status).toBe('COMPLETED');
+    expect(result.transaction.transactionType).toBe('DEBIT');
+    expect(result.transaction.referenceType).toBe('CASH_WITHDRAWAL');
+    expect(result.transaction.amount).toBe('40000');
+    expect(result.transaction.balanceAfter).toBe('60000');
     expect(fakeUnitOfWork.accountsDb.get('ACC_1')?.currentBalance).toBe('60000');
     expect(fakeUnitOfWork.transactionsDb.size).toBe(1);
   });
@@ -44,7 +50,7 @@ describe('WithdrawMoneyUseCase (Unit Tests)', () => {
       amount: '100000',
     });
 
-    expect(result.balanceAfter).toBe('0');
+    expect(result.transaction.balanceAfter).toBe('0');
     expect(fakeUnitOfWork.accountsDb.get('ACC_1')?.currentBalance).toBe('0');
   });
 
@@ -99,5 +105,71 @@ describe('WithdrawMoneyUseCase (Unit Tests)', () => {
         amount: '0',
       }),
     ).rejects.toThrow('Amount must be greater than 0');
+  });
+
+  describe('Idempotency-Key', () => {
+    const key = 'withdraw-idem-key-0001';
+
+    it('replay giao dịch rút tiền khi trùng Idempotency-Key và payload', async () => {
+      const first = await useCase.execute({
+        accountId: 'ACC_1',
+        userId: 'USER_1',
+        amount: '40000',
+        idempotencyKey: key,
+      });
+
+      const replay = await useCase.execute({
+        accountId: 'ACC_1',
+        userId: 'USER_1',
+        amount: '40000',
+        idempotencyKey: key,
+      });
+
+      expect(first.isReplay).toBe(false);
+      expect(replay.isReplay).toBe(true);
+      expect(replay.transaction.id).toBe(first.transaction.id);
+      expect(fakeUnitOfWork.accountsDb.get('ACC_1')?.currentBalance).toBe('60000');
+      expect(fakeUnitOfWork.transactionsDb.size).toBe(1);
+    });
+
+    it('ném 409 IDEMPOTENCY_KEY_CONFLICT khi trùng key nhưng khác payload', async () => {
+      await useCase.execute({
+        accountId: 'ACC_1',
+        userId: 'USER_1',
+        amount: '40000',
+        idempotencyKey: key,
+      });
+
+      await expect(
+        useCase.execute({
+          accountId: 'ACC_1',
+          userId: 'USER_1',
+          amount: '50000',
+          idempotencyKey: key,
+        }),
+      ).rejects.toThrow(IdempotencyKeyConflictError);
+    });
+
+    it('rút tiền thất bại (InsufficientFundsError) không tiêu tốn Idempotency-Key', async () => {
+      await expect(
+        useCase.execute({
+          accountId: 'ACC_1',
+          userId: 'USER_1',
+          amount: '200000',
+          idempotencyKey: key,
+        }),
+      ).rejects.toThrow(InsufficientFundsError);
+
+      expect(fakeUnitOfWork.transactionsDb.size).toBe(0);
+
+      const retried = await useCase.execute({
+        accountId: 'ACC_1',
+        userId: 'USER_1',
+        amount: '50000',
+        idempotencyKey: key,
+      });
+      expect(retried.isReplay).toBe(false);
+      expect(retried.transaction.balanceAfter).toBe('50000');
+    });
   });
 });

@@ -88,6 +88,45 @@ class EnvironmentVariables {
   @IsInt()
   @Min(1)
   AUTH_RATE_LIMIT_MAX: number = 20;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(60000)
+  DB_LOCK_TIMEOUT_MS: number = 5000;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  DB_RETRY_MAX_ATTEMPTS: number = 3;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(5000)
+  DB_RETRY_BASE_DELAY_MS: number = 50;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(30000)
+  DB_RETRY_MAX_DELAY_MS: number = 500;
+
+  @IsIn(["true", "false"])
+  WRITE_QUEUE_ENABLED: "true" | "false" = "true";
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  WRITE_QUEUE_MAX_DEPTH: number = 200;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(100)
+  @Max(120000)
+  WRITE_QUEUE_TIMEOUT_MS: number = 15000;
 }
 
 export function validateEnv(
