@@ -25,15 +25,36 @@ export class Paginated<T> {
   ) {}
 }
 
+/**
+ * Kết quả phân trang KEYSET (cursor): không có page/total — client lật trang bằng cách
+ * gửi lại `pagination.nextCursor`; `hasMore=false` (nextCursor=null) là trang cuối.
+ */
+export class CursorPaginated<T> {
+  constructor(
+    public readonly items: T[],
+    public readonly limit: number,
+    public readonly nextCursor: string | null,
+    public readonly hasMore: boolean,
+  ) {}
+}
+
+interface OffsetPagination {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+interface CursorPagination {
+  limit: number;
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
 interface SuccessEnvelope {
   success: true;
   data: unknown;
-  pagination?: {
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
-  };
+  pagination?: OffsetPagination | CursorPagination;
   meta: { requestId: string };
 }
 
@@ -58,6 +79,20 @@ export class ResponseEnvelopeInterceptor implements NestInterceptor {
               limit: result.limit,
               total: result.total,
               totalPages: Math.max(1, Math.ceil(result.total / result.limit)),
+            },
+            meta: { requestId },
+          };
+          return envelope;
+        }
+
+        if (result instanceof CursorPaginated) {
+          const envelope: SuccessEnvelope = {
+            success: true,
+            data: result.items,
+            pagination: {
+              limit: result.limit,
+              nextCursor: result.nextCursor,
+              hasMore: result.hasMore,
             },
             meta: { requestId },
           };

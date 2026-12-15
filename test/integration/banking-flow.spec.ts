@@ -238,10 +238,10 @@ describe('Full Banking Flow Integration Test (All Use Cases UC-01 to UC-08)', ()
     const history = await historyUseCase.execute({
       accountId: aliceAccount.id,
       userId: aliceUser.id,
-      page: 1,
       limit: 10,
     });
-    expect(history.total).toBe(4);
+    expect(history.items).toHaveLength(4);
+    expect(history.hasMore).toBe(false);
     // Bút toán: OPENING_DEPOSIT (100k) + CASH_DEPOSIT (400k) + CASH_WITHDRAWAL (100k) + TRANSFER_OUT (250k)
     const refTypes = history.items.map((i) => i.referenceType);
     expect(refTypes).toContain('OPENING_DEPOSIT');

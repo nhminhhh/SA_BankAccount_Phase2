@@ -11,20 +11,39 @@ export const moneySchema: SchemaObject = { type: 'string', pattern: '^\\d+$', ex
 const metaSchema = objectSchema({ requestId: uuidSchema });
 const headers = { 'X-Request-Id': { description: 'Mã truy vết của request.', schema: uuidSchema } };
 
+/** `true`/`'offset'` = Paginated (page/total); `'cursor'` = CursorPaginated (nextCursor/hasMore). */
+export type PaginationKind = boolean | 'offset' | 'cursor';
+
+const offsetPaginationSchema = objectSchema({
+  page: { type: 'integer', minimum: 1, example: 1 },
+  limit: { type: 'integer', minimum: 1, maximum: 100, example: 20 },
+  total: { type: 'integer', minimum: 0, example: 0 },
+  totalPages: { type: 'integer', minimum: 1, example: 1 },
+});
+
+const cursorPaginationSchema = objectSchema({
+  limit: { type: 'integer', minimum: 1, maximum: 100, example: 20 },
+  nextCursor: {
+    type: 'string',
+    nullable: true,
+    example: 'eyJ0IjoiMjAyNi0xMC0yMFQwODowMDowMC4xMjM0NTZaIiwiaSI6IjgxZWQ0ODk1LTNiYzYtNDZjOS1iN2IyLWMwZTg2Yjk3OGExMCJ9',
+    description: 'Truyền lại vào query `cursor` để lấy trang tiếp theo; null khi đã hết dữ liệu.',
+  },
+  hasMore: { type: 'boolean', example: false },
+});
+
 /** Matches ResponseEnvelopeInterceptor, including the empty 204 response. */
-export function successResponse(status: number, description: string, data?: SchemaObject, paginated = false): ApiResponseOptions {
+export function successResponse(status: number, description: string, data?: SchemaObject, paginated: PaginationKind = false): ApiResponseOptions {
   if (status === 204) return { status, description, headers };
+  const isList = paginated !== false;
   const properties: Record<string, SchemaObject> = {
     success: { type: 'boolean', enum: [true] },
-    data: paginated ? { type: 'array', items: data! } : data!,
+    data: isList ? { type: 'array', items: data! } : data!,
     meta: metaSchema,
   };
-  if (paginated) properties.pagination = objectSchema({
-    page: { type: 'integer', minimum: 1, example: 1 },
-    limit: { type: 'integer', minimum: 1, maximum: 100, example: 20 },
-    total: { type: 'integer', minimum: 0, example: 0 },
-    totalPages: { type: 'integer', minimum: 1, example: 1 },
-  });
+  if (isList) {
+    properties.pagination = paginated === 'cursor' ? cursorPaginationSchema : offsetPaginationSchema;
+  }
   return { status, description, headers, schema: objectSchema(properties) };
 }
 
