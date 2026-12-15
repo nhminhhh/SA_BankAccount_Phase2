@@ -35,7 +35,18 @@ services:
       retries: 15
     restart: unless-stopped
 
-  app:
+  auth-api:
+    environment:
+      DATABASE_URL: ${PGBOUNCER_DATABASE_URL:-postgresql://${DB_USER}:${DB_PASSWORD}@pgbouncer:6432/${DB_NAME}?schema=public}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      pgbouncer:
+        condition: service_healthy
+
+  core-api:
     environment:
       DATABASE_URL: ${PGBOUNCER_DATABASE_URL:-postgresql://${DB_USER}:${DB_PASSWORD}@pgbouncer:6432/${DB_NAME}?schema=public}
     depends_on:
