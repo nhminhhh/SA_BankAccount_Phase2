@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main, minh, huong, an, phase2-integration]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "24.22.0"
+
+jobs:
+  build-and-unit:
+    name: Build, unit tests, Swagger contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Type-check tests
+        run: npx tsc --noEmit -p test/tsconfig.json
+
+      - name: Build
+        run: npm run build
+
+      - name: Unit tests
+        run: npm test -- --ci
+
+      - name: Swagger contract
+        run: npm run test:swagger
+
+  integration-and-e2e:
+    name: Integration + E2E (PostgreSQL 15, Redis 7)
+    runs-on: ubuntu-latest
+    needs: build-and-unit
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: bank_account_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d bank_account_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      # Database name must end in _test: the test suites refuse to touch any other database.
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/bank_account_test?schema=public
+      E2E_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/bank_account_test?schema=public
+      E2E_REDIS_URL: redis://localhost:6379
+      JWT_ACCESS_SECRET: ci-only-secret-0123456789abcdef0123456789
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client and apply migrations
+        run: |
+          npx prisma generate
+          npx prisma migrate deploy
+
+      - name: Integration tests (real PostgreSQL)
+        run: npx jest --config jest.integration.config.js --runInBand --ci
+
+      - name: E2E tests (real HTTP + PostgreSQL + Redis read cache)
+        run: npm run test:e2e
