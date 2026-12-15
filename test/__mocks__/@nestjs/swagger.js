@@ -16,6 +16,8 @@ module.exports = {
   ApiParam: noopDecorator,
   ApiQuery: noopDecorator,
   ApiBody: noopDecorator,
+  ApiExcludeController: noopDecorator,
+  ApiExcludeEndpoint: noopDecorator,
   SwaggerModule: {
     createDocument: () => ({}),
     setup: () => {},

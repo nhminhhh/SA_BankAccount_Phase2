@@ -1,13 +1,38 @@
-import { plainToInstance, Type } from "class-transformer";
+import { plainToInstance, Transform, Type } from "class-transformer";
 import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsOptional,
   IsString,
+  Matches,
   Max,
   Min,
   validateSync,
 } from "class-validator";
+
+/**
+ * Biến tuỳ chọn: để trống ("") hoặc không khai báo đều coi như "dùng mặc định".
+ * Đọc giá trị GỐC (`obj[key]`) vì enableImplicitConversion đã đổi "" thành 0 trước khi
+ * @Transform chạy. Giá trị mặc định thực tế nằm ở các file *.config.ts.
+ */
+function isBlank(raw: unknown): boolean {
+  return (
+    raw === undefined ||
+    raw === null ||
+    (typeof raw === "string" && raw.trim() === "")
+  );
+}
+
+const OptionalInt = () =>
+  Transform(({ obj, key }: { obj: Record<string, unknown>; key: string }) =>
+    isBlank(obj[key]) ? undefined : Number(obj[key]),
+  );
+
+const OptionalString = () =>
+  Transform(({ obj, key }: { obj: Record<string, unknown>; key: string }) =>
+    isBlank(obj[key]) ? undefined : String(obj[key]).trim(),
+  );
 
 /**
  * env.schema.ts - validate TOÀN BỘ biến môi trường bắt buộc lúc app khởi động
@@ -51,6 +76,71 @@ class EnvironmentVariables {
   @Min(4)
   @Max(15)
   BCRYPT_ROUNDS: number = 12;
+
+  // --- Phase 2: PostgreSQL connection pool (pg) ---
+  @OptionalInt()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  DB_POOL_MAX?: number;
+
+  @OptionalInt()
+  @IsOptional()
+  @IsInt()
+  @Min(1000)
+  @Max(600000)
+  DB_POOL_IDLE_TIMEOUT_MS?: number;
+
+  @OptionalInt()
+  @IsOptional()
+  @IsInt()
+  @Min(100)
+  @Max(60000)
+  DB_POOL_CONNECTION_TIMEOUT_MS?: number;
+
+  // --- Phase 2: Redis read cache (tuỳ chọn — để trống thì tắt cache) ---
+  @OptionalString()
+  @IsOptional()
+  @IsString()
+  @Matches(/^rediss?:\/\/\S+$/, {
+    message: "REDIS_URL must start with redis:// or rediss://",
+  })
+  REDIS_URL?: string;
+
+  @OptionalInt()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(3600)
+  CACHE_TTL_SECONDS?: number;
+
+  @OptionalInt()
+  @IsOptional()
+  @IsInt()
+  @Min(10)
+  @Max(10000)
+  REDIS_COMMAND_TIMEOUT_MS?: number;
+
+  @OptionalInt()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  CACHE_BREAKER_FAILURE_THRESHOLD?: number;
+
+  @OptionalInt()
+  @IsOptional()
+  @IsInt()
+  @Min(100)
+  @Max(600000)
+  CACHE_BREAKER_RESET_TIMEOUT_MS?: number;
+
+  // --- Phase 2: định dạng log (mặc định json ở production, text ở môi trường khác) ---
+  @OptionalString()
+  @IsOptional()
+  @IsIn(["json", "text"])
+  LOG_FORMAT?: "json" | "text";
 }
 
 export function validateEnv(

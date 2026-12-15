@@ -22,7 +22,8 @@ COPY --from=build --chown=node:node /app/prisma.config.ts ./prisma.config.ts
 COPY --from=build --chown=node:node /app/package.json /app/package-lock.json ./
 USER node
 EXPOSE 3000
-# The protected route returns 401 once Nest has finished initialization.
+# Readiness probe: 200 only when Nest is up AND PostgreSQL answers SELECT 1
+# (Redis is optional and only reported as "degraded"). Liveness is /health/live.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=5 \
-  CMD node -e "fetch('http://127.0.0.1:3000/api/v1/accounts').then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health/ready').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "dist/main.js"]
