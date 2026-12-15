@@ -43,16 +43,23 @@ Cách tiếp cận này không yêu cầu cài đặt sẵn Node.js hay PostgreS
    ```powershell
    docker compose up --build -d
    ```
-   Lệnh này thực hiện tuần tự 3 việc:
-   – Khởi động service `postgres` và chờ kiểm tra trạng thái khỏe mạnh.  
+   Lệnh này thực hiện tuần tự các việc:
+   – Khởi động service `postgres` và `redis` (read cache, Phase 2), chờ cả hai healthy.  
    – Chạy container `migrate` thực thi lệnh `prisma migrate deploy` để tạo bảng và các ràng buộc CHECK constraint.  
-   – Khởi động backend NestJS `app` lắng nghe tại cổng `3000`.  
+   – Khởi động backend NestJS `app` lắng nghe tại cổng `3000`; Docker đánh dấu `healthy` khi `GET /health/ready` trả 200.  
 
 4. **Kiểm tra trạng thái các container:**
    ```powershell
    docker compose ps
    ```
-   Kết quả mong đợi: `postgres` (healthy), `migrate` (exited 0), `app` (healthy).
+   Kết quả mong đợi: `postgres` (healthy), `redis` (healthy), `migrate` (exited 0), `app` (healthy).
+
+   Kiểm tra nhanh health và metrics (không cần JWT, nằm ngoài `/api/v1`):
+   ```powershell
+   Invoke-RestMethod http://localhost:3000/health/live
+   (Invoke-RestMethod http://localhost:3000/health/ready).data   # status ok | degraded, checks.database, checks.cache
+   (Invoke-WebRequest http://localhost:3000/metrics).Content | Select-String "http_requests_total|cache_operations_total|db_pool"
+   ```
 
 5. **Xem log ứng dụng khi cần kiểm tra:**
    ```powershell
@@ -70,7 +77,7 @@ Cách tiếp cận này không yêu cầu cài đặt sẵn Node.js hay PostgreS
 
 Nếu bạn muốn chạy trực tiếp mã nguồn bằng Node.js trên máy host để debug code:
 
-1. **Yêu cầu:** Node.js v24.x, npm, và một cơ sở dữ liệu PostgreSQL đang chạy.
+1. **Yêu cầu:** Node.js v24.x, npm, và một cơ sở dữ liệu PostgreSQL đang chạy. Redis là **tuỳ chọn**: để trống `REDIS_URL` thì cache tắt và app đọc thẳng PostgreSQL; muốn bật cache local có thể chạy `docker run -d --name bank-redis -p 6379:6379 redis:7-alpine` và đặt `REDIS_URL=redis://localhost:6379`.
 2. **Cài đặt dependencies và generate Prisma client:**
    ```powershell
    npm install
@@ -143,3 +150,19 @@ Write-Host "   -> Đã đóng tài khoản thành công với mã 204!" -Foregro
 
 Write-Host "`n=== KỊCH BẢN THỬ NGHIỆM HOÀN TẤT THÀNH CÔNG 100%! ===" -ForegroundColor Yellow
 ```
+
+## 4. Biến môi trường Phase 2
+
+| Biến | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| `REDIS_URL` | *(trống = tắt cache)* | Redis cho read cache `GET /accounts`, `GET /accounts/{id}` (`redis://` hoặc `rediss://`) |
+| `CACHE_TTL_SECONDS` | `30` | TTL của mỗi entry cache — giới hạn trên thời gian dữ liệu cũ tồn tại nếu invalidate thất bại |
+| `REDIS_COMMAND_TIMEOUT_MS` | `200` | Timeout mỗi lệnh Redis; quá hạn tính là lỗi cho circuit breaker |
+| `CACHE_BREAKER_FAILURE_THRESHOLD` | `5` | Số lỗi Redis liên tiếp để breaker chuyển OPEN (bỏ qua cache, đọc DB) |
+| `CACHE_BREAKER_RESET_TIMEOUT_MS` | `10000` | Thời gian OPEN trước khi thử lại Redis (HALF_OPEN) |
+| `DB_POOL_MAX` | `10` | Số connection tối đa của pool `pg` mỗi process |
+| `DB_POOL_IDLE_TIMEOUT_MS` | `10000` | Đóng connection rảnh quá thời gian này |
+| `DB_POOL_CONNECTION_TIMEOUT_MS` | `5000` | Chờ lấy connection quá thời gian này thì lỗi ngay (fail-fast) |
+| `LOG_FORMAT` | `json` ở production, `text` ở môi trường khác | Định dạng log; `json` = mỗi bản ghi một dòng JSON có `requestId`, `route`, `statusCode`, `durationMs` |
+
+Mọi biến đều được validate khi khởi động (`env.schema.ts`); giá trị sai làm app dừng ngay với thông báo rõ ràng.

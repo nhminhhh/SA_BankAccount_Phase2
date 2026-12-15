@@ -57,7 +57,7 @@ Bạn có thể thực hiện kiểm thử nhanh toàn bộ luồng nghiệp v�
     "meta": { "requestId": "1b6be851-86bf-4fc0-9e80-0208088f8e69" }
   }
   ```
-– **Envelope cho danh sách phân trang:** Bổ sung thêm trường `pagination: { page, limit, total, totalPages }`.  
+– **Envelope cho danh sách phân trang:** `GET /accounts` bổ sung `pagination: { page, limit, total, totalPages }`; sao kê `GET /accounts/{accountId}/transactions` (Phase 2) dùng cursor: `pagination: { limit, nextCursor, hasMore }`.  
 – **Envelope khi có lỗi:**  
   ```json
   {

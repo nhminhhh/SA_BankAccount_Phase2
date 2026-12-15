@@ -90,8 +90,10 @@ Tất cả các endpoint (trừ Register/Login) đều yêu cầu Header: `Autho
 | `GET` | `/accounts/{accountId}` | Có | Xem thông tin chi tiết và số dư một tài khoản | `200 OK` |
 | `DELETE` | `/accounts/{accountId}` | Có | Đóng tài khoản khi số dư bằng 0 | `204 No Content` |
 | `POST` | `/accounts/{accountId}/transactions` | Có | Nạp tiền hoặc rút tiền | `201 Created` |
-| `GET` | `/accounts/{accountId}/transactions` | Có | Xem lịch sử giao dịch sao kê | `200 OK` |
+| `GET` | `/accounts/{accountId}/transactions` | Có | Xem lịch sử giao dịch sao kê (cursor pagination: `?limit&cursor`) | `200 OK` |
 | `POST` | `/transfers` | Có | Chuyển khoản nội bộ kèm header Idempotency-Key | `201` mới / `200` gửi lại |
+
+Endpoint hạ tầng (ngoài `/api/v1`, không cần JWT, không có trong Swagger): `GET /health/live`, `GET /health/ready` (503 khi DB lỗi), `GET /metrics` (Prometheus).
 
 ### Quy ước định dạng phản hồi
 
@@ -198,9 +200,13 @@ SA_BankAccount/
 │   │   ├── config/                     # Quản lý biến môi trường
 │   │   ├── domain/                     # Value Object Money, AppError chuẩn hóa
 │   │   ├── http/                       # Exception filter, interceptors, pipes, Swagger
-│   │   └── security/                   # Guards, decorators, ports xác thực
+│   │   ├── security/                   # Guards, decorators, ports xác thực
+│   │   ├── observability/              # Logger (JSON), MetricsService + GET /metrics
+│   │   └── resilience/                 # Circuit Breaker dùng chung
 │   ├── infrastructure/
-│   │   └── prisma/                     # Kết nối cơ sở dữ liệu Prisma Client
+│   │   ├── prisma/                     # Prisma Client + pg pool có giới hạn
+│   │   ├── redis/                      # Redis client + breaker (read cache, tuỳ chọn)
+│   │   └── health/                     # GET /health/live, /health/ready
 │   └── modules/                        # Các bounded context nghiệp vụ
 │       ├── identity/                   # Phân hệ quản lý người dùng & xác thực
 │       ├── accounts/                   # Phân hệ quản lý tài khoản & số dư
@@ -225,3 +231,4 @@ SA_BankAccount/
 – [Hướng dẫn thực thi các bộ kiểm thử](docs/project-guide/06-testing.md)  
 – [Phân tích 9 tình huống xung đột đồng thời và cách xử lý](docs/project-guide/08-problem-scenarios.md)  
 – [Báo cáo chi tiết đo tải k6 trên Kaggle](docs/performance/phase1-load-test.md)  
+– [Báo cáo đo tải Pha 2 — Trước/Sau và Mixed Workload](docs/performance/phase2-load-test.md)  

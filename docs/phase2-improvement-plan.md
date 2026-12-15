@@ -90,13 +90,14 @@ Từ kết quả đo tải 27 lượt chính thức (76.960 requests, 0% lỗi) 
 
 ### 3. An — Nhánh `an` *(Read Performance, Observability, CI/CD & Kaggle Benchmark)*
 - **Kiến trúc chính:**
-  - [ ] Triển khai **CQRS nhẹ + Redis Cache-Aside** cho `GET /accounts` & `GET /accounts/:id` (invalidate cache sau khi transaction ghi commit), kèm **Circuit Breaker** fallback về DB nếu Redis lỗi.
-  - [ ] Nâng cấp `GET /accounts/:id/transactions` sang **Cursor-based Pagination** và validate `from <= to`.
-  - [ ] Triển khai **Health Endpoint Monitoring**: `/health/live` (không chạm DB) và `/health/ready` (`SELECT 1`), cập nhật `Dockerfile` `HEALTHCHECK`.
+  - [x] Triển khai **CQRS nhẹ + Redis Cache-Aside** cho `GET /accounts` & `GET /accounts/:id` (invalidate cache sau khi transaction ghi commit), kèm **Circuit Breaker** fallback về DB nếu Redis lỗi.
+  - [x] Nâng cấp `GET /accounts/:id/transactions` sang **Cursor-based Pagination** và validate `from <= to`.
+  - [x] Triển khai **Health Endpoint Monitoring**: `/health/live` (không chạm DB) và `/health/ready` (`SELECT 1`), cập nhật `Dockerfile` `HEALTHCHECK`.
 - **Observability, Dọn dẹp & Đo tải Kaggle CPU:**
-  - [ ] Chuyển `HttpLoggingInterceptor` sang **Structured JSON Logging**, thêm `/metrics` (Prometheus) và cấu hình `pg` pool trong `PrismaService`.
-  - [ ] Dọn module `staff-support` rỗng, thêm GitHub Actions CI (`.github/workflows/ci.yml` chạy `build`, `test`, `test:swagger`).
-  - [ ] Cập nhật `docs/performance/kaggle-load-test.ipynb` bổ sung kịch bản **Mixed Workload** (20 VU Login + 20 VU Read + 20 VU Withdraw chạy song song) trên đúng cấu hình **Kaggle CPU (4 vCPU, 30 GB RAM)**, lập bảng so sánh Trước – Sau sau khi merge 3 nhánh.
+  - [x] Chuyển `HttpLoggingInterceptor` sang **Structured JSON Logging**, thêm `/metrics` (Prometheus) và cấu hình `pg` pool trong `PrismaService`.
+  - [x] Dọn module `staff-support` rỗng, thêm GitHub Actions CI (`.github/workflows/ci.yml` chạy `build`, `test`, `test:swagger`).
+  - [~] Cập nhật `docs/performance/kaggle-load-test.ipynb` bổ sung kịch bản **Mixed Workload** (20 VU Login + 20 VU Read + 20 VU Withdraw chạy song song) trên đúng cấu hình **Kaggle CPU (4 vCPU, 30 GB RAM)**, lập bảng so sánh Trước – Sau sau khi merge 3 nhánh.
+    *(Notebook + kịch bản Mixed + bảng so sánh tự động đã xong; còn bước chạy `MODE='full'` trên Kaggle sau khi có `phase2-integration` và điền số liệu vào `docs/performance/phase2-load-test.md`.)*
 
 ---
 
