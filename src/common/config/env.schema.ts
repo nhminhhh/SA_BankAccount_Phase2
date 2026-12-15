@@ -87,7 +87,6 @@ class EnvironmentVariables {
   @Max(15)
   BCRYPT_ROUNDS: number = 12;
 
-<<<<<<< HEAD
   @IsOptional()
   @IsString()
   CORS_ORIGINS?: string;

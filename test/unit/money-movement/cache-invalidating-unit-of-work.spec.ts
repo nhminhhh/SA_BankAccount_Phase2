@@ -103,7 +103,7 @@ describe('CacheInvalidatingUnitOfWork', () => {
   it('invalidate lỗi SAU commit → nuốt lỗi + log, request vẫn thành công (tránh client retry trừ tiền 2 lần)', async () => {
     invalidator.invalidateOwners.mockRejectedValue(new Error('redis down'));
     const result = await new WithdrawMoneyUseCase(uow).execute({ accountId: SRC, userId: 'owner-src', amount: '100' });
-    expect(result.balanceAfter).toBe('900');
+    expect(result.transaction.balanceAfter).toBe('900');
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('redis down'), 'CacheInvalidatingUnitOfWork');
   });
 
