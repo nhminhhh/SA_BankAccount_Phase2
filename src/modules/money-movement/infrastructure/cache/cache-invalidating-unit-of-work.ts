@@ -1,6 +1,7 @@
 import type {
   AccountSnapshot,
   MoneyMovementTransactionContext,
+  UnitOfWorkExecuteOptions,
   UnitOfWorkPort,
 } from '../../application/ports/unit-of-work.port';
 import type { AccountReadModelInvalidatorPort } from '../../application/ports/account-read-model.port';
@@ -28,14 +29,23 @@ export class CacheInvalidatingUnitOfWork implements UnitOfWorkPort {
     private readonly logger?: InvalidationLogger,
   ) {}
 
+  async findAccountIdByNumber(accountNumber: string): Promise<string | null> {
+    if (!this.inner.findAccountIdByNumber) {
+      return null;
+    }
+    return this.inner.findAccountIdByNumber(accountNumber);
+  }
+
   async execute<T>(
     work: (ctx: MoneyMovementTransactionContext) => Promise<T>,
+    options?: UnitOfWorkExecuteOptions,
   ): Promise<T> {
     const ownerByAccountId = new Map<string, string>();
     const changedAccountIds = new Set<string>();
 
-    const result = await this.inner.execute((ctx) =>
-      work(this.track(ctx, ownerByAccountId, changedAccountIds)),
+    const result = await this.inner.execute(
+      (ctx) => work(this.track(ctx, ownerByAccountId, changedAccountIds)),
+      options,
     );
 
     // Tới đây inner.execute đã resolve ⇒ transaction đã commit.

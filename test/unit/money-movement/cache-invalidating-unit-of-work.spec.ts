@@ -123,4 +123,30 @@ describe('CacheInvalidatingUnitOfWork', () => {
     expect(result).toEqual({ found: null, marker: 42 });
     expect(invalidator.invalidateOwners).not.toHaveBeenCalled();
   });
+
+  it('chuyển tiếp partitionKeys và findAccountIdByNumber xuống inner UnitOfWork', async () => {
+    const executeSpy = jest.fn();
+    const innerFindAccountIdByNumber = jest.fn(async (accountNumber: string) =>
+      fake.findAccountIdByNumber(accountNumber),
+    );
+    const inner: UnitOfWorkPort = {
+      execute: (work, options) => {
+        executeSpy(options);
+        return fake.execute(work, options);
+      },
+      findAccountIdByNumber: innerFindAccountIdByNumber,
+    };
+
+    const decorated = new CacheInvalidatingUnitOfWork(inner, invalidator, logger);
+    await new TransferMoneyUseCase(decorated).execute({
+      sourceAccountId: SRC,
+      destinationAccountNumber: '000000000002',
+      initiatedByUserId: 'owner-src',
+      amount: '50',
+      idempotencyKey: 'k-partition',
+    });
+
+    expect(innerFindAccountIdByNumber).toHaveBeenCalledWith('000000000002');
+    expect(executeSpy).toHaveBeenCalledWith({ partitionKeys: [SRC, DST] });
+  });
 });
