@@ -107,7 +107,7 @@ Ví dụ: `/accounts?page=1&limit=20&status=ACTIVE`. `data` là mảng account v
 }
 ```
 
-`totalPages` tối thiểu bằng 1, kể cả không có bản ghi. Phân trang dùng offset; mỗi lần đọc trang lấy dữ liệu tại thời điểm truy vấn.
+`totalPages` tối thiểu bằng 1, kể cả không có bản ghi. Phân trang dùng offset (số tài khoản mỗi user nhỏ). Từ Phase 2, `GET /accounts` và `GET /accounts/{accountId}` đọc qua Redis cache-aside (nếu cấu hình `REDIS_URL`); cache bị vô hiệu hoá ngay sau khi giao dịch/mở/đóng tài khoản commit, nên client luôn đọc được số dư mới nhất của chính thao tác vừa thực hiện.
 
 ### GET /accounts/{accountId}
 
@@ -154,17 +154,46 @@ Thiếu tiền trả `409 INSUFFICIENT_FUNDS`; tài khoản đã đóng trả `4
 
 ### GET /accounts/{accountId}/transactions
 
-Cần JWT và quyền sở hữu, kể cả account CLOSED. Trả **200**, `data` là mảng giao dịch và có `pagination` như danh sách tài khoản.
+Cần JWT và quyền sở hữu, kể cả account CLOSED. Trả **200**, `data` là mảng giao dịch. Từ Phase 2, sao kê dùng **cursor (keyset) pagination**, không còn `page`/`total`:
 
 | Query | Điều kiện |
 | --- | --- |
-| page?, limit? | Mặc định 1, 20; limit tối đa 100 |
+| limit? | Mặc định 20, từ 1 đến 100 |
+| cursor? | Chuỗi base64url lấy nguyên văn từ `pagination.nextCursor` của trang trước. Bỏ trống để lấy trang đầu (mới nhất) |
 | type? | CREDIT hoặc DEBIT |
-| from?, to? | ISO 8601; lọc createdAt >= from và <= to |
+| from?, to? | ISO 8601; lọc createdAt >= from và <= to; bắt buộc `from <= to` |
 
-Ví dụ: `/accounts/{accountId}/transactions?type=DEBIT&from=2026-10-01T00:00:00.000Z&to=2026-10-31T23:59:59.999Z&page=1&limit=20`.
+```json
+{
+  "success": true,
+  "data": [ { "id": "...", "transactionType": "DEBIT", "amount": "100000", "createdAt": "2026-10-20T08:00:00.123Z" } ],
+  "pagination": { "limit": 20, "nextCursor": "eyJ0IjoiMjAyNi0xMC0yMFQw...", "hasMore": true },
+  "meta": { "requestId": "..." }
+}
+```
 
-Sắp xếp `createdAt DESC, id DESC`. Bộ lọc CREDIT bao gồm cả tiền nạp, opening deposit và transfer in; DEBIT gồm rút và transfer out. Query hỗ trợ lọc theo `type`, `from` và `to`. Hai mốc thời gian được kiểm tra định dạng riêng, không kiểm tra chéo `from <= to`; khoảng ngược có thể trả danh sách rỗng. Gửi thời gian có hậu tố Z hoặc offset rõ ràng.
+Lật trang: gửi lại `?cursor=<nextCursor>` (giữ nguyên `limit`/bộ lọc). `hasMore=false` và `nextCursor=null` nghĩa là đã tới trang cuối.
+
+Ví dụ: `/accounts/{accountId}/transactions?type=DEBIT&from=2026-10-01T00:00:00.000Z&to=2026-10-31T23:59:59.999Z&limit=20`, rồi `...&cursor=<nextCursor>`.
+
+Sắp xếp `createdAt DESC, id DESC`. Bộ lọc CREDIT bao gồm cả tiền nạp, opening deposit và transfer in; DEBIT gồm rút và transfer out. Gửi thời gian có hậu tố Z hoặc offset rõ ràng.
+
+Lỗi `400 VALIDATION_ERROR`:
+- `?page=` (tham số cũ) bị từ chối vì không còn trong DTO — client cũ phát hiện ngay thay vì âm thầm nhận sai trang.
+- `cursor` không đúng định dạng hoặc bị sửa → `details: [{ "field": "cursor", "reason": "invalid_cursor" }]`.
+- `from > to` → `details: [{ "field": "from", "reason": "from_must_not_be_after_to" }]` (trả lỗi trước khi truy vấn DB).
+
+Vì sao đổi: OFFSET buộc PostgreSQL đọc rồi bỏ qua mọi dòng trước trang và `COUNT(*)` quét toàn bộ bút toán của tài khoản ở mỗi request; keyset `(created_at, id) < (cursor)` đi thẳng tới vị trí trong index `idx_transactions_account_created`, chi phí mỗi trang gần như không đổi và không bị trùng/sót khi có giao dịch mới chen vào giữa lúc lật trang. Cursor mang timestamp đủ **micro-giây** từ PostgreSQL (JS `Date` chỉ có mili-giây) nên các bút toán cùng mili-giây không bị bỏ sót.
+
+## 4b. Health và Metrics (hạ tầng, ngoài `/api/v1`)
+
+| Endpoint | Mục đích | Ghi chú |
+| --- | --- | --- |
+| `GET /health/live` | Liveness — process còn sống | Không chạm DB/Redis; luôn 200 khi process chạy |
+| `GET /health/ready` | Readiness — có nên nhận traffic | 200 khi PostgreSQL trả lời `SELECT 1`; Redis lỗi chỉ báo `status: "degraded"` (vẫn 200 vì có fallback DB); DB lỗi hoặc app đang shutdown → `503 SERVICE_UNAVAILABLE` |
+| `GET /metrics` | Prometheus scrape | Text exposition format (không bọc envelope). Chỉ để nội bộ, Gateway không được public ra Internet |
+
+Ba endpoint này không cần JWT và không xuất hiện trong Swagger. `HEALTHCHECK` của Dockerfile dùng `/health/ready`.
 
 ## 5. Chuyển khoản
 

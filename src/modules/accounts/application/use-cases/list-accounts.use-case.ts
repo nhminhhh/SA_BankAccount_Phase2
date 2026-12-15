@@ -4,6 +4,10 @@ import type {
   AccountRepositoryPort,
 } from '../ports/account.repository.port';
 import {
+  PassThroughAccountReadCache,
+  type AccountReadCachePort,
+} from '../ports/account-read-cache.port';
+import {
   ACCOUNT_STATUSES,
   type AccountStatus,
 } from '../../domain/enums/account-status';
@@ -15,7 +19,10 @@ export interface ListAccountsQuery {
 }
 
 export class ListAccountsUseCase {
-  constructor(private readonly accounts: AccountRepositoryPort) {}
+  constructor(
+    private readonly accounts: AccountRepositoryPort,
+    private readonly cache: AccountReadCachePort = new PassThroughAccountReadCache(),
+  ) {}
 
   execute(
     currentUserId: string,
@@ -51,10 +58,10 @@ export class ListAccountsUseCase {
       ]);
     }
 
-    return this.accounts.listByOwner(currentUserId, {
-      status: query.status,
-      page,
-      limit,
-    });
+    // Validate TRƯỚC khi chạm cache để input xấu không tạo cache key rác.
+    const key = { status: query.status, page, limit };
+    return this.cache.getOrLoadList(currentUserId, key, () =>
+      this.accounts.listByOwner(currentUserId, key),
+    );
   }
 }

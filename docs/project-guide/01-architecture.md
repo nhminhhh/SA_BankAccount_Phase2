@@ -205,18 +205,6 @@ src/
 │   │   │       ├── transactions.controller.ts
 │   │   │       └── transfers.controller.ts
 │   │   └── money-movement.module.ts
-│   └── staff-support/  # Khung thư mục hỗ trợ nhân viên
-│       ├── application/
-│       │   ├── ports/
-│       │   │   └── index.ts
-│       │   └── use-cases/
-│       │       └── index.ts
-│       ├── infrastructure/
-│       │   └── persistence/
-│       │       └── index.ts
-│       └── presentation/
-│           └── http/
-│               └── index.ts
 ├── app.module.ts  # Ghép module và đăng ký guard toàn cục
 └── main.ts  # Khởi động HTTP, validation, filter và Swagger
 ```
@@ -233,7 +221,7 @@ Trong mỗi module nghiệp vụ, các thư mục có vai trò sau:
 | `infrastructure/adapters` | Các implementation kết nối qua port hoặc facade |
 | `infrastructure/security` | Implementation JWT và bcrypt của module identity |
 
-`staff-support` chứa khung thư mục và các file `index.ts`; `AppModule` đăng ký ba module nghiệp vụ `identity`, `accounts` và `money-movement`. Các file `index.ts` dùng để tập hợp export hoặc giữ vị trí cho nhóm mã tương ứng.
+`AppModule` đăng ký ba module nghiệp vụ `identity`, `accounts` và `money-movement` (khung rỗng `staff-support` đã được xoá ở Phase 2 vì không có mã sử dụng). Các file `index.ts` dùng để tập hợp export.
 
 ## 4. Trách nhiệm từng lớp
 
@@ -385,6 +373,29 @@ Các mũi tên từ use case tới DB biểu diễn thao tác qua transaction co
 `PrismaUnitOfWork` sử dụng isolation level mặc định của database kết hợp row lock. Lỗi trong callback làm transaction rollback và được chuyển tới tầng xử lý lỗi; unit of work không tự động thực hiện lại transaction.
 
 Lịch sử giao dịch được ghi và đọc qua API; API không cung cấp thao tác sửa/xóa lịch sử. Quyền thay đổi dữ liệu bằng SQL trực tiếp thuộc phạm vi quản trị database. Chi tiết quy tắc ghi dữ liệu nằm trong [database](02-database.md) và [nghiệp vụ](04-business-rules.md).
+
+## 7b. Phase 2: CQRS nhẹ, Cache-Aside và các cơ chế vận hành
+
+```mermaid
+flowchart LR
+  subgraph Query["Query side (đọc)"]
+    GA[GetAccountUseCase / ListAccountsUseCase] -->|getOrLoad| C[RedisAccountReadCache]
+    C -->|hit| R[(Redis)]
+    C -->|miss / Redis lỗi / breaker OPEN| DB[(PostgreSQL)]
+  end
+  subgraph Command["Command side (ghi)"]
+    UC[Deposit / Withdraw / Transfer] --> UOW[CacheInvalidatingUnitOfWork] --> PUOW[PrismaUnitOfWork] --> DB
+    OA[Open / Close account] --> CR[CacheInvalidatingAccountRepository] --> DB
+    UOW -->|sau COMMIT: INCR ver:userId| R
+    CR -->|sau COMMIT: INCR ver:userId| R
+  end
+```
+
+– **Cache-Aside theo version key:** key dữ liệu chứa `ver:{userId}` hiện tại; ghi xong chỉ cần `INCR` version của chủ tài khoản (cả hai phía khi chuyển khoản) → mọi entry cũ của user đó (chi tiết + mọi trang danh sách) không còn được đọc tới. Request đọc lấy version **trước** khi đọc DB nên dữ liệu cũ ghi muộn rơi vào version cũ, không đè cache mới.  
+– **Chỉ invalidate sau COMMIT:** decorator bao quanh `UnitOfWorkPort`/`AccountRepositoryPort`; rollback hoặc replay idempotent thì không invalidate. Lỗi invalidate không bao giờ biến giao dịch đã commit thành response lỗi; thay vào đó process bỏ qua cache tới khi tăng được `epoch` toàn cục (vô hiệu toàn bộ cache), TTL ngắn là chốt chặn cuối.  
+– **Circuit Breaker** (`common/resilience`) bọc mọi lệnh Redis: lỗi/timeout liên tiếp → OPEN, đọc thẳng DB; sau `resetTimeout` thử 1 lời gọi (HALF_OPEN). Không cấu hình `REDIS_URL` → cache pass-through, hành vi như Pha 1.  
+– **Cursor pagination** cho sao kê: keyset `(created_at, id)` với timestamp micro-giây trong cursor.  
+– **Health/Observability:** `/health/live`, `/health/ready`, `/metrics` (Prometheus: HTTP theo route template, cache hit/miss, trạng thái breaker, pool `pg`), access log JSON 1 dòng/request.
 
 ## 8. Điểm bắt đầu đọc mã
 

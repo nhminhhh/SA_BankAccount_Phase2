@@ -1,9 +1,12 @@
 import { Global, Module } from "@nestjs/common";
 import { LoggerService } from "./logger.service";
+import { MetricsService } from "./metrics.service";
+import { MetricsController } from "./metrics.controller";
 
 @Global()
 @Module({
-  providers: [LoggerService],
-  exports: [LoggerService],
+  controllers: [MetricsController],
+  providers: [LoggerService, MetricsService],
+  exports: [LoggerService, MetricsService],
 })
 export class ObservabilityModule {}

@@ -3,6 +3,11 @@ import { ConfigService } from "@nestjs/config";
 import { LoggerService } from "@src/common/observability";
 import { PrismaModule } from "@src/infrastructure/prisma/prisma.module";
 import { PrismaService } from "@src/infrastructure/prisma/prisma.service";
+import { AccountsModule } from "@src/modules/accounts/accounts.module";
+import {
+  ACCOUNT_READ_CACHE,
+  type AccountReadCachePort,
+} from "@src/modules/accounts/application/ports/account-read-cache.port";
 import { TransactionController } from "./presentation/http/transactions.controller";
 import { TransfersController } from "./presentation/http/transfers.controller";
 import { DepositMoneyUseCase } from "./application/use-cases/deposit-money.use-case";
@@ -15,14 +20,26 @@ import { TRANSACTION_QUERY, TransactionQueryPort } from "./application/ports/tra
 import { InProcessPartitionedWriteQueue } from "./infrastructure/concurrency/in-process-partitioned-write-queue";
 import { PrismaUnitOfWork } from "./infrastructure/persistence/prisma-unit-of-work";
 import { PrismaTransactionQuery } from "./infrastructure/persistence/prisma-transaction-query";
+import { CacheInvalidatingUnitOfWork } from "./infrastructure/cache/cache-invalidating-unit-of-work";
+import {
+  ACCOUNT_READ_MODEL_INVALIDATOR,
+  type AccountReadModelInvalidatorPort,
+} from "./application/ports/account-read-model.port";
 
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, AccountsModule],
   controllers: [
     TransactionController,
     TransfersController,
   ],
   providers: [
+    // Read model của accounts (cache GET /accounts) — money-movement chỉ thấy port invalidate.
+    {
+      provide: ACCOUNT_READ_MODEL_INVALIDATOR,
+      useFactory: (cache: AccountReadCachePort): AccountReadModelInvalidatorPort => cache,
+      inject: [ACCOUNT_READ_CACHE],
+    },
+    // UnitOfWork thật (Prisma) được bọc decorator: invalidate cache số dư SAU KHI commit.
     {
       provide: WRITE_QUEUE,
       useFactory: (config: ConfigService) =>
@@ -34,7 +51,7 @@ import { PrismaTransactionQuery } from "./infrastructure/persistence/prisma-tran
       inject: [ConfigService],
     },
     {
-      provide: UNIT_OF_WORK,
+      provide: PrismaUnitOfWork,
       useFactory: (
         prisma: PrismaService,
         writeQueue: WriteQueuePort,
@@ -53,6 +70,15 @@ import { PrismaTransactionQuery } from "./infrastructure/persistence/prisma-tran
           logger,
         ),
       inject: [PrismaService, WRITE_QUEUE, ConfigService, LoggerService],
+    },
+    {
+      provide: UNIT_OF_WORK,
+      useFactory: (
+        uow: PrismaUnitOfWork,
+        invalidator: AccountReadModelInvalidatorPort,
+        logger: LoggerService,
+      ): UnitOfWorkPort => new CacheInvalidatingUnitOfWork(uow, invalidator, logger),
+      inject: [PrismaUnitOfWork, ACCOUNT_READ_MODEL_INVALIDATOR, LoggerService],
     },
     {
       provide: TRANSACTION_QUERY,

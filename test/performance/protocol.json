@@ -1,5 +1,5 @@
 {
-  "id": "sa-bank-phase1-kaggle-v1",
+  "id": "sa-bank-phase2-kaggle-v1",
   "workloads": ["login", "list", "debit"],
   "vus": [1, 5, 20],
   "repeats": 3,
@@ -19,6 +19,12 @@
     "list_page": 1,
     "list_limit": 20,
     "reset_before_each_run": true
+  },
+  "mixed": {
+    "login_vus": 20,
+    "read_vus": 20,
+    "withdraw_vus": 20,
+    "repeats": 3
   },
   "error_threshold": "rate<0.01"
 }

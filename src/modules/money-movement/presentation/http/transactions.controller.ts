@@ -20,7 +20,7 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { Paginated } from '../../../../common/http/interceptors/response-envelope.interceptor';
+import { CursorPaginated } from '../../../../common/http/interceptors/response-envelope.interceptor';
 import { CurrentUser } from '../../../../common/security/decorators';
 import { AccessTokenPayload } from '../../../../common/security/ports';
 import { TransactionEntryRecord } from '../../application/ports/unit-of-work.port';
@@ -104,9 +104,12 @@ export class TransactionController {
     return toTransactionResponse(result.transaction);
   }
 
-  @ApiOperation({ summary: 'Get paginated transaction history with filters (UC-06)' })
+  @ApiOperation({
+    summary: 'Get transaction history with cursor (keyset) pagination and filters (UC-06)',
+    description: 'Sắp xếp mới nhất trước. Lật trang bằng cách gửi lại pagination.nextCursor vào ?cursor=; hasMore=false là trang cuối. from phải <= to.',
+  })
   @ApiParam({ name: 'accountId', description: 'UUID of the bank account', format: 'uuid' })
-  @ApiResponse(successResponse(200, 'Paginated list of transactions', transactionResponseSchema, true))
+  @ApiResponse(successResponse(200, 'Cursor-paginated list of transactions', transactionResponseSchema, 'cursor'))
   @ApiResponse(errorResponse(404, 'ACCOUNT_NOT_FOUND: Account not found or not owned by authenticated user'))
   @Get(':accountId/transactions')
   async getTransactions(
@@ -117,18 +120,18 @@ export class TransactionController {
     const result = await this.getTransactionHistoryUseCase.execute({
       accountId: params.accountId,
       userId: user.sub,
-      page: query.page ?? 1,
       limit: query.limit ?? 20,
+      cursor: query.cursor,
       type: query.type,
       from: query.from ? new Date(query.from) : undefined,
       to: query.to ? new Date(query.to) : undefined,
     });
 
-    return new Paginated(
+    return new CursorPaginated(
       result.items,
-      result.page,
       result.limit,
-      result.total,
+      result.nextCursor,
+      result.hasMore,
     );
   }
 }

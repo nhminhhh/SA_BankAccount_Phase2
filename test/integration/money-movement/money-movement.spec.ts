@@ -379,20 +379,30 @@ describe('Money Movement Integration Tests (Real Postgres)', () => {
     const page1 = await historyUseCase.execute({
       accountId: account.id,
       userId: defaultUserId,
-      page: 1,
       limit: 2,
     });
-    expect(page1.total).toBe(3);
     expect(page1.items).toHaveLength(2);
+    expect(page1.hasMore).toBe(true);
+    expect(page1.nextCursor).toEqual(expect.any(String));
+
+    const page2 = await historyUseCase.execute({
+      accountId: account.id,
+      userId: defaultUserId,
+      limit: 2,
+      cursor: page1.nextCursor!,
+    });
+    expect(page2.items).toHaveLength(1);
+    expect(page2.hasMore).toBe(false);
+    expect(page2.nextCursor).toBeNull();
+    expect(new Set([...page1.items, ...page2.items].map((tx) => tx.id)).size).toBe(3);
 
     const credits = await historyUseCase.execute({
       accountId: account.id,
       userId: defaultUserId,
-      page: 1,
       limit: 10,
       type: 'CREDIT',
     });
-    expect(credits.total).toBe(2);
+    expect(credits.items).toHaveLength(2);
     expect(credits.items.every((tx) => tx.transactionType === 'CREDIT')).toBe(true);
 
     const otherUser = await createTestUser();
@@ -400,7 +410,6 @@ describe('Money Movement Integration Tests (Real Postgres)', () => {
       historyUseCase.execute({
         accountId: account.id,
         userId: otherUser.id,
-        page: 1,
         limit: 10,
       }),
     ).rejects.toThrow(AccountNotFoundError);

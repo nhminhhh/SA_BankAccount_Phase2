@@ -8,8 +8,11 @@ const { AuthController } = require('../dist/modules/identity/presentation/http/a
 const { AccountsController } = require('../dist/modules/accounts/presentation/http/accounts.controller');
 const { TransactionController } = require('../dist/modules/money-movement/presentation/http/transactions.controller');
 const { TransfersController } = require('../dist/modules/money-movement/presentation/http/transfers.controller');
+const { HealthController } = require('../dist/infrastructure/health/health.controller');
+const { MetricsController } = require('../dist/common/observability/metrics.controller');
 
-const controllers = [AuthController, AccountsController, TransactionController, TransfersController];
+// Health/Metrics are registered too, to prove @ApiExcludeController keeps them out of the document.
+const controllers = [AuthController, AccountsController, TransactionController, TransfersController, HealthController, MetricsController];
 const dependencies = [...new Set(controllers.flatMap(controller =>
   Reflect.getMetadata('design:paramtypes', controller) ?? []))];
 class DocumentationModule {}
@@ -86,6 +89,18 @@ async function main() {
       const limit = operation.parameters.find(parameter => parameter.name === 'limit');
       assert.equal(limit.schema.maximum, 100);
     }
+    // GET /accounts giữ offset pagination; sao kê chuyển sang cursor (keyset) pagination.
+    const accountsPagination = responseSchema(document.paths['/api/v1/accounts'].get, '200').properties.pagination;
+    assert.deepEqual(Object.keys(accountsPagination.properties), ['page', 'limit', 'total', 'totalPages']);
+    const history = document.paths['/api/v1/accounts/{accountId}/transactions'].get;
+    const historyPagination = responseSchema(history, '200').properties.pagination;
+    assert.deepEqual(Object.keys(historyPagination.properties), ['limit', 'nextCursor', 'hasMore']);
+    assert.equal(historyPagination.properties.nextCursor.nullable, true);
+    const historyParams = history.parameters.map(parameter => parameter.name);
+    assert.ok(historyParams.includes('cursor'), 'history must accept ?cursor');
+    assert.ok(!historyParams.includes('page'), 'history must not accept ?page any more');
+    assert.ok(!Object.keys(document.paths).some(path => path.includes('health') || path.includes('metrics')),
+      'infrastructure routes must stay out of the public API document');
     const transfer = document.paths['/api/v1/transfers'].post;
     assert.ok(transfer.parameters.some(parameter =>
       parameter.in === 'header' && parameter.name === 'Idempotency-Key' && parameter.required));
@@ -99,7 +114,7 @@ async function main() {
     for (const path of ['/api/docs', '/api/docs.json']) {
       assert.equal((await fetch(`${await app.getUrl()}${path}`)).status, 404);
     }
-    console.log(`Swagger contract passed: ${operations.length} operations, schemas, auth, pagination, UI/JSON routes and production gating.`);
+    console.log(`Swagger contract passed: ${operations.length} operations, schemas, auth, offset + cursor pagination, UI/JSON routes and production gating.`);
   } finally {
     if (app) await app.close();
     if (originalEnvironment === undefined) delete process.env.NODE_ENV;

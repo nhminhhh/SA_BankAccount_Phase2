@@ -24,6 +24,21 @@ const REDACTED_FIELDS = [
   "idempotency-key",
 ];
 
+/**
+ * Định dạng log: "json" (1 dòng JSON / bản ghi — cho log aggregator như Loki/ELK)
+ * hoặc "text" (dễ đọc khi dev). Mặc định: json ở production, text ở môi trường khác;
+ * ghi đè bằng biến môi trường LOG_FORMAT.
+ */
+export type LogFormat = "json" | "text";
+
+export function resolveLogFormat(
+  env: NodeJS.ProcessEnv = process.env,
+): LogFormat {
+  const explicit = env.LOG_FORMAT?.trim().toLowerCase();
+  if (explicit === "json" || explicit === "text") return explicit;
+  return env.NODE_ENV === "production" ? "json" : "text";
+}
+
 export function redactSensitive<T>(value: T): T {
   if (Array.isArray(value)) {
     return value.map((item) => redactSensitive(item)) as unknown as T;
@@ -56,7 +71,10 @@ export function redactSensitive<T>(value: T): T {
 @Injectable()
 export class LoggerService extends ConsoleLogger implements NestLoggerService {
   constructor() {
-    super();
+    // json: true → ConsoleLogger của Nest in mỗi bản ghi thành 1 dòng JSON
+    // {level, pid, timestamp, message, context, ...}; message dạng object được giữ nguyên
+    // cấu trúc (đã qua redactSensitive) thay vì bị ép thành chuỗi.
+    super({ json: resolveLogFormat() === "json" });
   }
 
   log(message: unknown, ...optionalParams: unknown[]): void {

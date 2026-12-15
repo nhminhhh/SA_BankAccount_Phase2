@@ -2,6 +2,7 @@ import { NestFactory } from "@nestjs/core";
 import { ConfigService } from "@nestjs/config";
 import { AppModule } from "./app.module";
 import {
+  createHttpMetricsMiddleware,
   requestIdMiddleware,
   securityHeadersMiddleware,
 } from "@src/common/http/middleware";
@@ -11,7 +12,7 @@ import {
   HttpLoggingInterceptor,
 } from "@src/common/http/interceptors";
 import { createGlobalValidationPipe } from "@src/common/http/pipes";
-import { LoggerService } from "@src/common/observability";
+import { LoggerService, MetricsService } from "@src/common/observability";
 import { setupSwagger } from "@src/common/http/swagger/swagger.config";
 
 async function bootstrap() {
@@ -26,10 +27,14 @@ async function bootstrap() {
   const swaggerEnabled =
     configService.get<boolean>("app.swaggerEnabled") ?? true;
 
-  app.setGlobalPrefix("api/v1");
+  // Route hạ tầng (health probe, Prometheus scrape) nằm ngoài /api/v1.
+  app.setGlobalPrefix("api/v1", {
+    exclude: ["health/live", "health/ready", "metrics"],
+  });
 
   app.use(securityHeadersMiddleware);
   app.use(requestIdMiddleware);
+  app.use(createHttpMetricsMiddleware(app.get(MetricsService)));
 
   const parsedOrigins = corsOrigins
     .split(",")
@@ -41,7 +46,6 @@ async function bootstrap() {
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "Idempotency-Key", "X-Request-Id"],
   });
-
   app.useGlobalFilters(new GlobalExceptionFilter());
   app.useGlobalInterceptors(
     new HttpLoggingInterceptor(),

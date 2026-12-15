@@ -2,7 +2,34 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { Pool } from "pg";
 import { LoggerService } from "@src/common/observability";
+import type { DbPoolStats } from "@src/common/observability/metrics.service";
+import {
+  DEFAULT_DATABASE_POOL,
+  type DatabasePoolConfig,
+} from "@src/common/config/database.config";
+
+/**
+ * Đọc cấu hình pool từ ConfigService (namespace "database.pool"), thiếu field nào thì dùng mặc định.
+ * Chấp nhận ConfigService chỉ có getOrThrow (các integration test tự dựng config giả).
+ */
+export function resolveDatabasePoolConfig(
+  configService: Pick<ConfigService, "getOrThrow"> & Partial<Pick<ConfigService, "get">>,
+): DatabasePoolConfig {
+  const configured =
+    typeof configService.get === "function"
+      ? configService.get<Partial<DatabasePoolConfig>>("database.pool")
+      : undefined;
+  return {
+    max: configured?.max ?? DEFAULT_DATABASE_POOL.max,
+    idleTimeoutMillis:
+      configured?.idleTimeoutMillis ?? DEFAULT_DATABASE_POOL.idleTimeoutMillis,
+    connectionTimeoutMillis:
+      configured?.connectionTimeoutMillis ??
+      DEFAULT_DATABASE_POOL.connectionTimeoutMillis,
+  };
+}
 
 /**
  * PrismaService
@@ -21,14 +48,27 @@ export class PrismaService
   extends PrismaClient
   implements OnModuleInit, OnModuleDestroy
 {
+  /** Pool `pg` do app tự tạo để cấu hình được giới hạn và đọc số liệu cho /metrics. */
+  private readonly pool: Pool;
+  private readonly poolConfig: DatabasePoolConfig;
+
   constructor(
     configService: ConfigService,
     private readonly logger: LoggerService,
   ) {
     const connectionString = configService.getOrThrow<string>("database.url");
-    const adapter = new PrismaPg({ connectionString });
+    const poolConfig = resolveDatabasePoolConfig(configService);
+    // Pool có giới hạn rõ ràng thay vì mặc định ngầm của pg:
+    // - max: trần connection/process → bảo vệ max_connections của PostgreSQL khi scale nhiều instance.
+    // - connectionTimeoutMillis: pool cạn thì fail-fast, không treo request vô hạn.
+    // - idleTimeoutMillis: trả connection rảnh về cho DB.
+    const pool = new Pool({ connectionString, ...poolConfig });
+    // disposeExternalPool: $disconnect() (onModuleDestroy) sẽ gọi pool.end().
+    const adapter = new PrismaPg(pool, { disposeExternalPool: true });
 
     super({ adapter });
+    this.pool = pool;
+    this.poolConfig = poolConfig;
   }
 
   async onModuleInit(): Promise<void> {
@@ -59,5 +99,20 @@ export class PrismaService
       );
       // KHÔNG re-throw ở đây — app đang shutdown rồi, crash thêm không có ích
     }
+  }
+
+  /** Readiness probe: một round-trip tối thiểu tới PostgreSQL. */
+  async ping(): Promise<void> {
+    await this.$queryRaw`SELECT 1`;
+  }
+
+  /** Số liệu pool cho Prometheus (db_pool_*). */
+  getPoolStats(): DbPoolStats {
+    return {
+      total: this.pool.totalCount,
+      idle: this.pool.idleCount,
+      waiting: this.pool.waitingCount,
+      max: this.poolConfig.max,
+    };
   }
 }

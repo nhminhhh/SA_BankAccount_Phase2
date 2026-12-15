@@ -14,9 +14,78 @@ const root = resolve(__dirname, '../..');
 const runId = `http-e2e-${randomUUID()}`;
 const secret = `e2e-only-${randomUUID()}`;
 const password = 'E2ePassword123!';
-let db, server, base, alice, bob;
+// Optional: run the API with the Redis read cache enabled (CI sets this; see .github/workflows/ci.yml).
+const redisUrl = process.env.E2E_REDIS_URL || '';
+let db, dbUrl, server, base, origin, alice, bob;
 let dbConnected = false;
-let startupLogs = '';
+let mainLogs = () => '';
+const extraServers = [];
+
+async function freePort() {
+  const socket = createServer();
+  await new Promise((ok, fail) => { socket.once('error', fail); socket.listen(0, '127.0.0.1', ok); });
+  const port = socket.address().port;
+  await new Promise(ok => socket.close(ok));
+  return port;
+}
+
+/** Starts dist/main.js and waits for the readiness probe (GET /health/ready -> 200). */
+async function startApp({ connectionString, redisUrl: cacheUrl, extraEnv = {} }) {
+  const port = await freePort();
+  const appOrigin = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, ['dist/main.js'], {
+    cwd: root, env: { ...process.env, DATABASE_URL: connectionString, NODE_ENV: 'test', PORT: String(port),
+      JWT_ACCESS_SECRET: secret, JWT_ACCESS_TTL: '15m', BCRYPT_ROUNDS: '4', REDIS_URL: cacheUrl,
+      CACHE_TTL_SECONDS: '60', LOG_FORMAT: 'json', ...extraEnv },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let spawnError;
+  let logs = '';
+  child.on('error', error => { spawnError = error; });
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on('data', chunk => { logs = (logs + chunk).slice(-200000); });
+  }
+  const deadline = Date.now() + 30000;
+  let ready = false;
+  while (Date.now() < deadline) {
+    if (spawnError) throw spawnError;
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`App exited during startup:\n${logs}`);
+    try {
+      const r = await fetch(`${appOrigin}/health/ready`, { signal: AbortSignal.timeout(1000) });
+      if (r.status === 200) { ready = true; break; }
+    } catch { /* wait for the real listener */ }
+    await new Promise(ok => setTimeout(ok, 150));
+  }
+  assert.ok(ready, `App did not become ready:\n${logs}`);
+  return { server: child, base: `${appOrigin}/api/v1`, origin: appOrigin, logs: () => logs };
+}
+
+async function stopApp(child) {
+  // A child killed by a signal has exitCode === null and signalCode set (always the case on
+  // Windows), so check both: waiting for 'exit' on an already-dead child would hang forever.
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  child.kill('SIGTERM');
+  const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
+  try { await exited; } finally { clearTimeout(timer); }
+}
+
+/** Walks every page of the statement through nextCursor. */
+async function allHistory(accountId, token, query = '') {
+  const pages = [];
+  let cursor;
+  do {
+    const qs = new URLSearchParams(query);
+    if (cursor) qs.set('cursor', cursor);
+    const page = await http(`/accounts/${accountId}/transactions?${qs}`, { token });
+    assert.deepEqual(Object.keys(page.pagination).sort(), ['hasMore', 'limit', 'nextCursor']);
+    assert.equal(page.pagination.hasMore, page.pagination.nextCursor !== null);
+    pages.push(page);
+    cursor = page.pagination.nextCursor;
+    assert.ok(pages.length < 100, 'cursor pagination must terminate');
+  } while (cursor);
+  return { pages, items: pages.flatMap(page => page.data) };
+}
 
 async function http(path, { method = 'GET', body, token, headers = {}, status = 200, code } = {}) {
   const response = await fetch(`${base}${path}`, {
@@ -83,45 +152,17 @@ before(async () => {
   }); } catch (error) {
     throw new Error(`E2E migration failed: ${error.stderr?.toString() || error.message}`);
   }
-  const socket = createServer();
-  await new Promise((ok, fail) => { socket.once('error', fail); socket.listen(0, '127.0.0.1', ok); });
-  const port = socket.address().port;
-  await new Promise(ok => socket.close(ok));
-  base = `http://127.0.0.1:${port}/api/v1`;
-  server = spawn(process.execPath, ['dist/main.js'], {
-    cwd: root, env: { ...process.env, DATABASE_URL: connectionString, NODE_ENV: 'test', PORT: String(port),
-      JWT_ACCESS_SECRET: secret, JWT_ACCESS_TTL: '15m', BCRYPT_ROUNDS: '4' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let spawnError;
-  server.on('error', error => { spawnError = error; });
-  for (const stream of [server.stdout, server.stderr]) {
-    stream.on('data', chunk => { startupLogs = (startupLogs + chunk).slice(-8000); });
-  }
-  const deadline = Date.now() + 30000;
-  let ready = false;
-  while (Date.now() < deadline) {
-    if (spawnError) throw spawnError;
-    if (server.exitCode !== null) throw new Error(`App exited during startup:\n${startupLogs}`);
-    try {
-      const r = await fetch(`${base}/accounts`, { signal: AbortSignal.timeout(1000) });
-      if (r.status === 401) { ready = true; break; }
-    } catch { /* wait for the real listener */ }
-    await new Promise(ok => setTimeout(ok, 150));
-  }
-  assert.ok(ready, `App did not become ready:\n${startupLogs}`);
+  dbUrl = connectionString;
+  const main = await startApp({ connectionString, redisUrl });
+  ({ server, base, origin } = main);
+  mainLogs = main.logs;
   alice = await register('alice');
   bob = await register('bob');
 }, { timeout: 100000 });
 
 after(async () => {
   try {
-    if (server && server.exitCode === null) {
-      const exited = once(server, 'exit');
-      server.kill('SIGTERM');
-      const timer = setTimeout(() => server.kill('SIGKILL'), 5000);
-      try { await exited; } finally { clearTimeout(timer); }
-    }
+    await Promise.all([server, ...extraServers].map(stopApp));
   } finally {
     if (dbConnected) {
       try {
@@ -165,8 +206,9 @@ test('full lifecycle over HTTP: money, history, close, and replay after close', 
   });
   assert.equal((await http(`/accounts/${a.id}`, { token: alice.token })).data.currentBalance, '150000');
   assert.equal((await http(`/accounts/${b.id}`, { token: bob.token })).data.currentBalance, '250000');
-  const history = await http(`/accounts/${a.id}/transactions?page=1&limit=10`, { token: alice.token });
-  assert.deepEqual(history.pagination, { page: 1, limit: 10, total: 4, totalPages: 1 });
+  const history = await http(`/accounts/${a.id}/transactions?limit=10`, { token: alice.token });
+  assert.deepEqual(history.pagination, { limit: 10, nextCursor: null, hasMore: false });
+  assert.equal(history.data.length, 4);
   assert.deepEqual(history.data.map(t => t.referenceType).sort(), ['OPENING_DEPOSIT', 'CASH_DEPOSIT', 'CASH_WITHDRAWAL', 'TRANSFER_OUT'].sort());
   const debits = await http(`/accounts/${a.id}/transactions?type=DEBIT`, { token: alice.token });
   assert.equal(debits.data.length, 2);
@@ -181,7 +223,7 @@ test('full lifecycle over HTTP: money, history, close, and replay after close', 
   assert.equal(closed.status, 'CLOSED');
   assert.ok(closed.closedAt);
   assert.deepEqual((await http('/transfers', { method: 'POST', token: alice.token, body: transfer, headers })).data, original.data);
-  assert.equal((await http(`/accounts/${a.id}/transactions`, { token: alice.token })).pagination.total, 5);
+  assert.equal((await allHistory(a.id, alice.token)).items.length, 5);
   const list = await http('/accounts?page=1&limit=1', { token: alice.token });
   assert.equal(list.pagination.limit, 1);
   assert.ok(list.data.every(account => account.id !== b.id));
@@ -254,7 +296,173 @@ test('transfer header validation, insufficient funds and closed destination do n
   await http(`/accounts/${b.id}`, { method: 'DELETE', token: bob.token, status: 204 });
   await http('/transfers', { method: 'POST', token: alice.token, body: { ...body, amount: '1' }, headers: { 'Idempotency-Key': randomUUID() }, status: 409, code: 'ACCOUNT_NOT_ACTIVE' });
   assert.equal((await http(`/accounts/${a.id}`, { token: alice.token })).data.currentBalance, '100');
-  assert.equal((await http(`/accounts/${a.id}/transactions`, { token: alice.token })).pagination.total, 1);
+  assert.equal((await allHistory(a.id, alice.token)).items.length, 1);
+});
+
+// ---------------------------------------------------------------------------
+// Phase 2 (An): cursor pagination, read cache, health, metrics
+// ---------------------------------------------------------------------------
+
+test('statement uses keyset cursor pagination: no duplicates, no gaps, newest first, stable under inserts', async () => {
+  const a = await open(alice, '1000');
+  for (let i = 1; i <= 24; i += 1) {
+    await http(`/accounts/${a.id}/transactions`, { method: 'POST', token: alice.token,
+      body: { type: i % 3 === 0 ? 'DEBIT' : 'CREDIT', amount: String(i) }, status: 201 });
+  }
+  const { pages, items } = await allHistory(a.id, alice.token, 'limit=10');
+  assert.deepEqual(pages.map(page => page.data.length), [10, 10, 5]);
+  assert.equal(new Set(items.map(t => t.id)).size, 25);
+  assert.equal(items.at(-1).referenceType, 'OPENING_DEPOSIT');
+  for (let i = 1; i < items.length; i += 1) {
+    assert.ok(items[i - 1].createdAt >= items[i].createdAt, 'items must be newest first');
+  }
+  // Filters combine with the cursor.
+  const debits = await allHistory(a.id, alice.token, 'limit=3&type=DEBIT');
+  assert.equal(debits.items.length, 8);
+  assert.ok(debits.items.every(t => t.transactionType === 'DEBIT'));
+
+  // A new transaction while paging does not shift or duplicate the next pages.
+  const first = await http(`/accounts/${a.id}/transactions?limit=10`, { token: alice.token });
+  await http(`/accounts/${a.id}/transactions`, { method: 'POST', token: alice.token, body: { type: 'CREDIT', amount: '7' }, status: 201 });
+  const second = await http(`/accounts/${a.id}/transactions?limit=10&cursor=${first.pagination.nextCursor}`, { token: alice.token });
+  assert.deepEqual(second.data.map(t => t.id), items.slice(10, 20).map(t => t.id));
+});
+
+test('statement rejects old ?page=, bad cursors and from > to with 400', async () => {
+  const a = await open(alice, '1');
+  const q = (query) => http(`/accounts/${a.id}/transactions?${query}`, { token: alice.token, status: 400, code: 'VALIDATION_ERROR' });
+  await q('page=1');
+  await q('cursor=not%20base64');
+  await q(`cursor=${Buffer.from('{"t":"x","i":"y"}').toString('base64url')}`);
+  await q('limit=0');
+  await q('limit=101');
+  const badRange = await q('from=2026-02-01T00:00:00.000Z&to=2026-01-01T00:00:00.000Z');
+  assert.deepEqual(badRange.error.details, [{ field: 'from', reason: 'from_must_not_be_after_to' }]);
+  const sameInstant = await http(`/accounts/${a.id}/transactions?from=2026-01-01T00:00:00.000Z&to=2026-01-01T00:00:00.000Z`, { token: alice.token });
+  assert.deepEqual(sameInstant.data, []);
+});
+
+test('reads see their own writes immediately (cache invalidated after commit)', async () => {
+  const a = await open(alice, '1000');
+  const b = await open(bob, '0');
+  const balance = async (account, user) => (await http(`/accounts/${account.id}`, { token: user.token })).data.currentBalance;
+  const listed = async (account, user) => (await http('/accounts?limit=100', { token: user.token })).data.find(x => x.id === account.id);
+
+  // Warm detail + list entries for both owners.
+  assert.equal(await balance(a, alice), '1000');
+  assert.equal((await listed(a, alice)).currentBalance, '1000');
+  assert.equal(await balance(b, bob), '0');
+  assert.equal((await listed(b, bob)).currentBalance, '0');
+
+  await http(`/accounts/${a.id}/transactions`, { method: 'POST', token: alice.token, body: { type: 'DEBIT', amount: '100' }, status: 201 });
+  assert.equal(await balance(a, alice), '900');
+  assert.equal((await listed(a, alice)).currentBalance, '900');
+
+  await http(`/accounts/${a.id}/transactions`, { method: 'POST', token: alice.token, body: { type: 'CREDIT', amount: '50' }, status: 201 });
+  assert.equal(await balance(a, alice), '950');
+
+  // Transfer invalidates BOTH owners.
+  await http('/transfers', { method: 'POST', token: alice.token, headers: { 'Idempotency-Key': randomUUID() },
+    body: { sourceAccountId: a.id, destinationAccountNumber: b.accountNumber, amount: '200' }, status: 201 });
+  assert.equal(await balance(a, alice), '750');
+  assert.equal(await balance(b, bob), '200');
+  assert.equal((await listed(b, bob)).currentBalance, '200');
+
+  // Open / close also invalidate the owner's list.
+  const c = await open(bob, '0');
+  assert.equal((await listed(c, bob)).status, 'ACTIVE');
+  await http(`/accounts/${c.id}`, { method: 'DELETE', token: bob.token, status: 204 });
+  assert.equal((await listed(c, bob)).status, 'CLOSED');
+  assert.equal((await http(`/accounts/${c.id}`, { token: bob.token })).data.status, 'CLOSED');
+
+  // Cached entries are never served to another user.
+  await http(`/accounts/${a.id}`, { token: bob.token, status: 404, code: 'ACCOUNT_NOT_FOUND' });
+});
+
+test('health endpoints live outside /api/v1, are public, and report dependencies', async () => {
+  const live = await fetch(`${origin}/health/live`);
+  assert.equal(live.status, 200);
+  const liveBody = await live.json();
+  assert.equal(liveBody.success, true);
+  assert.equal(liveBody.data.status, 'ok');
+  assert.equal(liveBody.meta.requestId, live.headers.get('x-request-id'));
+
+  const ready = await (await fetch(`${origin}/health/ready`)).json();
+  assert.equal(ready.data.checks.database.status, 'up');
+  assert.equal(ready.data.checks.cache.status, redisUrl ? 'up' : 'disabled');
+  assert.equal(ready.data.status, 'ok');
+
+  assert.equal((await fetch(`${base}/health/live`)).status, 404);
+});
+
+test('GET /metrics exposes Prometheus text with route templates, cache and pool metrics', async () => {
+  const a = await open(alice, '5');
+  await http(`/accounts/${a.id}`, { token: alice.token });
+  await http(`/accounts/${a.id}`, { token: alice.token });
+  const response = await fetch(`${origin}/metrics`);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /text\/plain/);
+  const text = await response.text();
+  assert.match(text, /http_requests_total\{method="GET",route="\/api\/v1\/accounts\/:accountId",status_code="200"\} \d+/);
+  assert.ok(!text.includes(a.id), 'raw ids must not become metric labels');
+  assert.match(text, /db_pool_connections_max \d+/);
+  assert.match(text, /process_cpu_user_seconds_total/);
+  if (redisUrl) {
+    assert.match(text, /cache_operations_total\{cache="accounts",operation="read",result="hit"\} [1-9]/);
+    assert.match(text, /circuit_breaker_state\{breaker="redis"\} 0/);
+  }
+  assert.equal((await fetch(`${base}/metrics`)).status, 404);
+});
+
+test('Redis unreachable: API keeps serving from PostgreSQL and readiness reports degraded', async () => {
+  const degraded = await startApp({
+    connectionString: dbUrl,
+    redisUrl: 'redis://127.0.0.1:1',
+    extraEnv: { REDIS_COMMAND_TIMEOUT_MS: '50', CACHE_BREAKER_FAILURE_THRESHOLD: '2' },
+  });
+  extraServers.push(degraded.server);
+  try {
+    const ready = await (await fetch(`${degraded.origin}/health/ready`)).json();
+    assert.equal(ready.data.status, 'degraded');
+    assert.equal(ready.data.checks.cache.status, 'down');
+
+    const call = async (path, options = {}) => {
+      const response = await fetch(`${degraded.base}${path}`, {
+        ...options, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${alice.token}`, ...(options.headers || {}) },
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    const created = await call('/accounts', { method: 'POST', body: JSON.stringify({ accountName: 'No cache', accountType: 'PAYMENT', initialDeposit: '10' }) });
+    assert.equal(created.status, 201);
+    for (let i = 0; i < 4; i += 1) {
+      const got = await call(`/accounts/${created.body.data.id}`);
+      assert.equal(got.status, 200);
+      assert.equal(got.body.data.currentBalance, '10');
+    }
+    const debit = await call(`/accounts/${created.body.data.id}/transactions`, { method: 'POST', body: JSON.stringify({ type: 'DEBIT', amount: '3' }) });
+    assert.equal(debit.status, 201);
+    assert.equal((await call(`/accounts/${created.body.data.id}`)).body.data.currentBalance, '7');
+
+    const metrics = await (await fetch(`${degraded.origin}/metrics`)).text();
+    assert.match(metrics, /circuit_breaker_state\{breaker="redis"\} [12]/);
+  } finally {
+    await stopApp(degraded.server);
+  }
+});
+
+test('structured JSON access logs carry requestId and route template', async () => {
+  const marker = await http('/accounts?limit=1', { token: alice.token });
+  await new Promise(ok => setTimeout(ok, 100));
+  const line = mainLogs().split('\n').find(l => l.includes(marker.meta.requestId));
+  assert.ok(line, `no access log line for ${marker.meta.requestId}`);
+  const entry = JSON.parse(line);
+  assert.equal(entry.context, 'HTTP');
+  assert.deepEqual(
+    { event: entry.message.event, route: entry.message.route, statusCode: entry.message.statusCode, method: entry.message.method },
+    { event: 'http_request', route: '/api/v1/accounts', statusCode: 200, method: 'GET' },
+  );
+  assert.equal(typeof entry.message.durationMs, 'number');
+  assert.ok(!line.includes(alice.token), 'bearer token must never be logged');
 });
 
 test('optional Idempotency-Key on transactions supports replay and conflict detection', async () => {
