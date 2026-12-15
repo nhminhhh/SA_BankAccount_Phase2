@@ -55,7 +55,16 @@ export class RateLimitGuard implements CanActivate {
       return true;
     }
 
-    const max = override?.max ?? this.config.rateLimitMax;
+    const max =
+      override?.scope === "auth"
+        ? this.config.authRateLimitMax !== 20 || override.max === undefined
+          ? this.config.authRateLimitMax
+          : override.max
+        : override?.max !== undefined
+          ? this.config.rateLimitMax > 120
+            ? this.config.rateLimitMax
+            : override.max
+          : this.config.rateLimitMax;
     const windowMs = override?.windowMs ?? this.config.rateLimitWindowMs;
 
     const http = context.switchToHttp();

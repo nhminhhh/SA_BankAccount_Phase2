@@ -3,8 +3,9 @@ import { SetMetadata } from "@nestjs/common";
 export const RATE_LIMIT_KEY = "rate_limit_options";
 
 export interface RateLimitOptions {
-  max: number;
+  max?: number;
   windowMs?: number;
+  scope?: "auth" | "default";
   skip?: boolean;
 }
 
