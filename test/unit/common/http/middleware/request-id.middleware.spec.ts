@@ -53,4 +53,21 @@ describe('requestIdMiddleware', () => {
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     expect((mockRequest as RequestWithId).requestId).toMatch(uuidRegex);
   });
+
+  it('giữ nguyên X-Request-Id hợp lệ từ header Gateway gửi xuống', () => {
+    mockRequest = { headers: { 'x-request-id': 'gw-trace-12345678' } };
+    requestIdMiddleware(mockRequest as Request, mockResponse as Response, mockNext);
+
+    expect((mockRequest as RequestWithId).requestId).toBe('gw-trace-12345678');
+    expect(mockResponse.setHeader).toHaveBeenCalledWith('X-Request-Id', 'gw-trace-12345678');
+  });
+
+  it('bỏ qua X-Request-Id không hợp lệ và sinh UUID mới', () => {
+    mockRequest = { headers: { 'x-request-id': 'bad id <script>' } };
+    requestIdMiddleware(mockRequest as Request, mockResponse as Response, mockNext);
+
+    const uuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    expect((mockRequest as RequestWithId).requestId).toMatch(uuidRegex);
+  });
 });

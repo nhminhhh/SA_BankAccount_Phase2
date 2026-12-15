@@ -4,13 +4,16 @@ describe('redactSensitive()', () => {
   describe('field nhạy cảm', () => {
     it.each([
       ['password', '123456'],
+      ['passwordHash', '$2b$12$hash'],
       ['confirmPassword', 'abc'],
       ['token', 'abc.def.ghi'],
       ['accessToken', 'jwt-token'],
+      ['refreshToken', 'refresh-jwt'],
       ['authorization', 'Bearer xxx'],
       ['cookie', 'session=xxx'],
       ['secret', 'my-secret'],
       ['accountNumber', '1234567890'],
+      ['idempotencyKey', 'idem-1234567890123456'],
     ])('che field "%s"', (field, value) => {
       const result = redactSensitive({ [field]: value });
       expect(result).toEqual({ [field]: '[REDACTED]' });

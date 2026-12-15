@@ -8,4 +8,7 @@ import { registerAs } from "@nestjs/config";
 export default registerAs("jwt", () => ({
   accessSecret: process.env.JWT_ACCESS_SECRET,
   accessTtl: process.env.JWT_ACCESS_TTL ?? "60m",
+  refreshSecret:
+    process.env.JWT_REFRESH_SECRET ?? process.env.JWT_ACCESS_SECRET,
+  refreshTtl: process.env.JWT_REFRESH_TTL ?? "7d",
 }));

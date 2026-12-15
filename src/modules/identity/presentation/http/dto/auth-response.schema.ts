@@ -8,5 +8,10 @@ export const userResponseSchema = objectSchema({
 });
 export const loginResponseSchema = objectSchema({
   accessToken: { type: 'string', description: 'JWT dùng trong Authorization: Bearer <token>.' },
+  refreshToken: { type: 'string', description: 'Refresh token dùng để cấp lại access token mới tại /auth/refresh.' },
   user: userResponseSchema,
+});
+export const refreshResponseSchema = objectSchema({
+  accessToken: { type: 'string', description: 'Access token mới.' },
+  refreshToken: { type: 'string', description: 'Refresh token mới (đã rotate).' },
 });

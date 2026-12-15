@@ -5,13 +5,18 @@ describe('validateEnv', () => {
     NODE_ENV: 'development',
     PORT: '3000',
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/db',
-    JWT_ACCESS_SECRET: 'super-secret-key-123',
+    JWT_ACCESS_SECRET: 'super-secret-key-at-least-32-chars-long',
     JWT_ACCESS_TTL: '60m',
     BCRYPT_ROUNDS: '12',
   };
 
   it('pass với config hợp lệ', () => {
     expect(() => validateEnv(validConfig)).not.toThrow();
+  });
+
+  it('throw khi JWT_ACCESS_SECRET ngắn hơn 32 ký tự', () => {
+    const config = { ...validConfig, JWT_ACCESS_SECRET: 'short-secret' };
+    expect(() => validateEnv(config)).toThrow('Invalid environment variables');
   });
 
   describe('NODE_ENV', () => {

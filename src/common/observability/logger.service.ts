@@ -9,13 +9,19 @@ import {
  */
 const REDACTED_FIELDS = [
   "password",
+  "passwordHash",
   "confirmPassword",
   "token",
   "accessToken",
+  "access_token",
+  "refreshToken",
+  "refresh_token",
   "authorization",
   "cookie",
   "secret",
   "accountNumber",
+  "idempotencyKey",
+  "idempotency-key",
 ];
 
 export function redactSensitive<T>(value: T): T {

@@ -1,6 +1,10 @@
 import { NestFactory } from "@nestjs/core";
+import { ConfigService } from "@nestjs/config";
 import { AppModule } from "./app.module";
-import { requestIdMiddleware } from "@src/common/http/middleware";
+import {
+  requestIdMiddleware,
+  securityHeadersMiddleware,
+} from "@src/common/http/middleware";
 import { GlobalExceptionFilter } from "@src/common/http/filters";
 import {
   ResponseEnvelopeInterceptor,
@@ -16,9 +20,28 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   app.useLogger(app.get(LoggerService));
 
+  const configService = app.get(ConfigService);
+  const corsOrigins = configService.get<string>("app.corsOrigins") ?? "";
+  const nodeEnv = configService.get<string>("app.nodeEnv") ?? "development";
+  const swaggerEnabled =
+    configService.get<boolean>("app.swaggerEnabled") ?? true;
+
   app.setGlobalPrefix("api/v1");
 
+  app.use(securityHeadersMiddleware);
   app.use(requestIdMiddleware);
+
+  const parsedOrigins = corsOrigins
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  app.enableCors({
+    origin: parsedOrigins.length > 0 ? parsedOrigins : nodeEnv !== "production",
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "Idempotency-Key", "X-Request-Id"],
+  });
+
   app.useGlobalFilters(new GlobalExceptionFilter());
   app.useGlobalInterceptors(
     new HttpLoggingInterceptor(),
@@ -27,8 +50,9 @@ async function bootstrap() {
   app.useGlobalPipes(createGlobalValidationPipe());
   app.enableShutdownHooks();
 
-  // Setup Swagger UI & OpenAPI JSON spec
-  setupSwagger(app);
+  if (swaggerEnabled) {
+    setupSwagger(app);
+  }
 
   await app.listen(process.env.PORT ?? 3000);
 }
