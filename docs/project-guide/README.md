@@ -1,5 +1,8 @@
 # Tài liệu kỹ thuật chi tiết - SA Bank Account
 
+> [!NOTE]
+> Đây là bộ tài liệu nền kế thừa từ **Pha 1** (được giữ lại để đối chiếu Before/After; một số mục đã được ghi chú bổ sung một phần cho Pha 2). Để xem đặc tả đầy đủ và chính xác nhất của hệ thống **Pha 2** hiện tại, vui lòng tham khảo [`README.md`](../../README.md) và [`docs/phase2/README.md`](../phase2/README.md).
+
 Mục lục tài liệu kỹ thuật dành cho giảng viên và thành viên nhóm phát triển, mô tả chi tiết kiến trúc, cơ sở dữ liệu, API và các quy trình vận hành hệ thống.
 
 ## Danh mục tài liệu chuyên đề
