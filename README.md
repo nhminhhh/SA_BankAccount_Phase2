@@ -239,6 +239,5 @@ SA_BankAccount_Phase2/
 – [Hướng dẫn thực thi các bộ kiểm thử](docs/project-guide/06-testing.md)  
 – [Phân tích 9 tình huống xung đột đồng thời và cách xử lý](docs/project-guide/08-problem-scenarios.md)  
 – [Báo cáo chi tiết đo tải k6 trên Kaggle](docs/performance/phase1-load-test.md)  
-– [Kế hoạch & phân tích 30 lỗ hổng Pha 2](docs/phase2-improvement-plan.md)  
 – [Các quyết định kiến trúc Pha 2 (ADR-0001 → ADR-0004)](docs/adr/0001-auth-bulkhead-and-gateway.md)  
 – [Báo cáo đo tải Pha 2 — Trước/Sau và Mixed Workload](docs/performance/phase2-load-test.md)  
