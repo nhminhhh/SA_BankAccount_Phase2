@@ -2,6 +2,16 @@
 
 Dự án môn học **Kiến trúc Phần mềm** — Pha 2 cải tiến từ bản gốc [`HUY-TD16/SA_BankAccount`](https://github.com/HUY-TD16/SA_BankAccount) (nhánh baseline [`phase1-baseline`](https://github.com/nhminhhh/SA_BankAccount_Phase2/tree/phase1-baseline), commit `335f0e6`), tập trung giải quyết các điểm nghẽn khi tải hỗn hợp, bảo mật xác thực, tranh chấp tài khoản nóng, độ tin cậy giao dịch và khả năng quan sát hệ thống.
 
+[Vấn đề Pha 1 & Tóm tắt cải tiến](#tóm-tắt-4-mảng-cải-tiến-pha-2) · [Kết quả đo Kaggle CPU](#kết-quả-đo-trước--sau-trên-cùng-1-phiên-kaggle-cpu-4-vcpu-30-gib-ram) · [Nhược điểm & Đánh đổi](#21-thành-thật-về-nhược-điểm-đánh-đổi-trade-offs--hướng-phát-triển) · [Kiến trúc & Cơ chế](#2-kiến-trúc-pha-2--các-cơ-chế-đảm-bảo-an-toàn) · [API](#3-danh-sách-api-11-rest-api--3-endpoint-hạ-tầng) · [Chạy & Kiểm thử](#4-hướng-dẫn-khởi-chạy-nhanh-docker-compose-pha-2)
+
+## Vấn đề ở Pha 1
+
+Qua phân tích mã nguồn gốc `335f0e6` và đo lại trên Kaggle CPU (4 vCPU), Pha 1 có 4 điểm yếu chính:
+1. **CPU-bound `bcrypt` dùng chung tiến trình:** `login` bão hòa ở ~12.5–15.5 req/s (CPU ~388%), kéo chậm dây chuyền các API đọc và rút tiền khi chạy tải hỗn hợp.
+2. **Tranh chấp khóa dòng trên Hot Account:** nhiều request `SELECT ... FOR UPDATE` cùng lúc giữ DB connection chờ lock (`mixed-withdraw` p95 = 458.63 ms, p99 = 652.45 ms).
+3. **Lỗ hổng bảo mật & Idempotency:** thiếu Refresh Token/thu hồi phiên, thiếu Rate Limit/Gateway, `DUMMY_HASH` hardcode cost 12, nạp/rút chưa có `Idempotency-Key`, chuyển khoản trùng key khác payload vẫn trả `200`, `PrismaUnitOfWork` ép kiểu `Decimal` thay vì `.toString()`.
+4. **Vận hành & Quan sát yếu:** healthcheck dựa vào HTTP `401` từ `/accounts`, phân trang `OFFSET + COUNT(*)`, log text thường, chưa có CI và test ranh giới kiến trúc.
+
 ## Tóm tắt 4 mảng cải tiến Pha 2
 
 | Mảng cải tiến | Thay đổi chính ở Pha 2 | Tài liệu quyết định |
@@ -62,6 +72,14 @@ flowchart TD
 3. **Khóa dòng & Sắp xếp thứ tự khóa:** Giao dịch đọc/ghi số dư dùng `SELECT ... FOR UPDATE`; chuyển khoản luôn khóa theo thứ tự UUID tăng dần (`firstId < secondId`) để triệt tiêu deadlock.
 4. **Idempotency + SHA-256 `requestHash` toàn diện:** Áp dụng cho cả `POST /transfers` (header bắt buộc) và `POST /accounts/{accountId}/transactions` (header tùy chọn) kèm `UNIQUE INDEX` và DB CHECK constraints — trùng payload trả `200 OK` (replay), khác payload trả `409 IDEMPOTENCY_KEY_CONFLICT`.
 5. **CQRS nhẹ + Tiền tệ chính xác (`bigint`):** `GET /accounts*` đọc qua Redis Cache-Aside với version key và chỉ invalidate **sau `COMMIT`**; mọi phép tính tiền tệ dùng `Money` (`bigint`, `MAX_VND`) và lưu `DECIMAL(18, 0)` dưới PostgreSQL kèm 12 CHECK constraints.
+
+### 2.1 Thành thật về Nhược điểm, Đánh đổi (Trade-offs) & Hướng phát triển
+
+1. **Đánh đổi trần throughput `login` (`15.50 → 4.40 req/s`, `-71.6%`):** Để không hạ `BCRYPT_ROUNDS=12` (giữ nguyên độ an toàn mật khẩu), nhóm ghim `auth-api` vào 1 vCPU (`taskset -c 0` trên Kaggle / `1.5` CPU trong Compose). Trần `login` đơn lẻ giảm theo đúng năng lực 1 vCPU, đổi lại bảo vệ hoàn toàn `core-api` trong Mixed Workload (`mixed-read` +50.0%, `mixed-withdraw` +45.4%). Trong thực tế, Refresh Token giúp giảm tần suất gọi `login`, và khi cần tăng tải chỉ việc scale ngang container `auth-api`.
+2. **Luồng `debit` 20 VU đơn lẻ giảm RPS (`148.87 → 112.77 req/s`, `-24.2%`):** Do thêm chi phí xếp hàng `InProcessPartitionedWriteQueue`, kiểm tra/lưu `Idempotency-Key` + `requestHash` (Pha 1 rút tiền không có idempotency) và xóa cache sau commit. Đổi lại, tail latency **`p99` giảm 37.6%** (`171.67 → 107.20 ms`) và chặn được rút trùng 2 lần khi mạng lag.
+3. **Redis Cache-Aside không làm `list` đơn lẻ nhanh hơn khi DB rảnh:** Ở 20 VU đơn lẻ, `list` giảm nhẹ RPS (`191.17 → 184.42`, `-3.5%`) và p95 tăng `6.13 → 11.75 ms` do thêm vòng mạng Redis + JSON logging + `core-api` chạy 3 vCPU. Giá trị thực sự của Cache-Aside chỉ bộc lộ rõ ở **Mixed Workload** (`p95` giảm `-86.9%` khi DB bận lock ghi).
+4. **Giới hạn của Queue in-process & SQL round-trip:** `InProcessPartitionedWriteQueue` nằm trong RAM nên chỉ có tác dụng trong **1 instance `core-api`**; nếu scale ngang nhiều replica cần chuyển sang Redis Streams/BullMQ và bật [`docker-compose.pgbouncer.yml`](docker-compose.pgbouncer.yml). Ngoài ra, giao dịch chuyển khoản hiện vẫn chạy nhiều lệnh Prisma trong transaction (chưa gộp thành 1 câu SQL CTE duy nhất).
+5. **Chưa dùng Message Broker / WebSocket:** Vì hệ thống là REST API đồng bộ (không có polling hay tác vụ nặng bất đồng bộ), việc thêm RabbitMQ/Kafka hay WebSocket ở Pha 2 sẽ bị over-engineering; đây là hướng mở rộng nếu cần đẩy thông báo biến động số dư realtime sau này.
 
 ---
 
